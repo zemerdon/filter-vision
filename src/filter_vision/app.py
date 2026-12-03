@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -31,6 +31,12 @@ from . import __version__
 from .analysis import (MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
                        inspect_eml, suggestions, coverage_options, validate_rule,
                        candidate_signature, candidate_token)
+from .rule_consolidation import read_only_report, ConsolidationError
+from .header_discovery import (
+    scan_headers, analyze_samples, DiscoveryMemory, DiscoveryError,
+    benign_header_bytes, MAX_CONTROL_FILES, MAX_CONTROL_BYTES,
+    MAX_PER_ACCOUNT,
+)
 from .rule_management import (
     RULE_DEFINITIONS, DRAFT_KINDS, RuleManagementError, draft_guard,
     update_draft, duplicate_draft, delete_draft,
@@ -46,9 +52,12 @@ from .updates import status as update_status, request_update
 from .oauth import (TokenVault, OAuthError, start_device_auth, poll_device_auth,
                     verify_imap_auth, access_token_for,
                     start_browser_auth, redeem_browser_auth)
-from .preview import scan_junk_preview, PreviewError
+from .preview import scan_junk_preview, probe_junk_folder, PreviewError
 from .junk_browse import list_junk, fetch_selected, BrowseError, MAX_SELECTED
 from .analysis_session import AnalysisMemory
+from .request_limits import RequestBodyLimitMiddleware
+from .account_onboarding import (validate_draft, create_pending, load_account,
+                                  OnboardingError, MICROSOFT_HOST)
 from .draft_saving import (saved_signatures, save_disabled_drafts,
                            save_enable_candidates, MAX_BATCH_DRAFTS)
 from .manual_eval import evaluate, FIELD_OPTIONS, OPERATORS
@@ -71,6 +80,8 @@ from .bulk_rule_management import (validate_ids, duplicate_rules, delete_rules,
 TRUSTED_DEFAULT = ("127.0.0.1/32,::1/128,"
                    "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16")
 COOKIE = "fv_browser"
+OAUTH_CALLBACK_COOKIE = "fv_oauth_callback"
+OAUTH_CALLBACK_PATH = "/oauth/microsoft/callback"
 RELEASE_API = "https://api.github.com/repos/zemerdon/filter-vision/releases/latest"
 BASE = Path(__file__).parent
 
@@ -125,6 +136,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
     app.state.oauth_feedback = {}
     app.state.previews = {}
     app.state.analysis_memory = AnalysisMemory()
+    app.state.header_discovery = DiscoveryMemory()
     app.state.oauth_lock = threading.RLock()
     app.state.token_vault = TokenVault(store.directory)
     trusted = tuple(ipaddress.ip_network(c.strip(), strict=False) for c in
@@ -163,7 +175,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         requested_host = (request.url.hostname or "").lower()
         if requested_host not in valid_hosts:
             return JSONResponse({"detail": "Untrusted Host header"}, status_code=400)
-        if request.method in {"POST", "PUT", "PATCH", "DELETE"}:
+        # Microsoft's registered cross-site form_post requires its own
+        # state + PKCE + one-time browser binding, never the administrative
+        # CSRF token. The exception applies ONLY to this callback path.
+        if (request.method in {"POST", "PUT", "PATCH", "DELETE"}
+                and not (request.method == "POST"
+                         and request.url.path == OAUTH_CALLBACK_PATH)):
             if not is_acceptable_form_origin(
                 request.headers.get("origin"),
                 request.headers.get("host", ""),
@@ -184,10 +201,15 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             "default-src 'none'; style-src 'self'; img-src 'self'; "
             "script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
         )
-        if cookie_to_set:
+        # A cross-site Microsoft callback must not overwrite the original
+        # Strict browser session cookie when that cookie is not sent.
+        if cookie_to_set and request.url.path != OAUTH_CALLBACK_PATH:
             response.set_cookie(COOKIE, cookie_to_set, httponly=True,
                                 samesite="strict", secure=True, path="/")
         return response
+
+    # Outermost ASGI gate, before FastAPI resolves Form/File or any parser.
+    app.add_middleware(RequestBodyLimitMiddleware)
 
     def session(request: Request):
         return request.state.fv_browser_session
@@ -243,21 +265,57 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if denial:
             return denial
         with store.db() as con:
-            accounts = [dict(x) for x in con.execute("SELECT * FROM accounts ORDER BY id DESC")]
+            accounts = [dict(x, pending=False) for x in con.execute(
+                "SELECT * FROM accounts ORDER BY id DESC")]
+            accounts += [dict(x, pending=True) for x in con.execute(
+                "SELECT * FROM pending_accounts ORDER BY id DESC")]
         live_ids = live_account_ids()
         schedule = service_status()
         for account in accounts:
             account["oauth_connected"] = app.state.token_vault.connected(account["id"])
             account["preview"] = app.state.previews.get(account["id"])
-            account["live_active"] = account["id"] in live_ids
+            account["live_active"] = not account["pending"] and account["id"] in live_ids
         return render(request, "accounts.html", active="accounts", sess=sess,
                       accounts=accounts, live_count=len(live_ids),
                       schedule_active=schedule["schedule_active"],
                       effective_interval=schedule["interval"])
 
+    def prepare_browser_flow(request: Request, sess: dict,
+                             account_id: int, address: str) -> str | None:
+        flow = start_browser_auth(address)
+        if flow.get("automatic"):
+            # The one-time SameSite=None callback nonce cookie is host-bound.
+            # Starting from an IP address, alternate alias, or HTTP origin
+            # would issue the cookie to the WRONG hostname and make the
+            # redirect fail despite correct Microsoft authorization.
+            registered = urlsplit(flow["redirect_uri"])
+            if (request.url.scheme != "https"
+                    or (request.url.hostname or "").lower()
+                       != (registered.hostname or "").lower()):
+                raise OAuthError(
+                    "Open Filter Vision at the registered HTTPS hostname "
+                    "before starting Microsoft automatic sign-in")
+        flow["owner_csrf"] = sess["csrf"]
+        nonce = secrets.token_urlsafe(32) if flow.get("automatic") else None
+        if nonce:
+            flow["callback_binding_sha256"] = hashlib.sha256(nonce.encode()).hexdigest()
+        with app.state.oauth_lock:
+            app.state.oauth_code_flows[account_id] = flow
+        return nonce
+
+    def account_oauth_redirect(account_id: int, nonce: str | None):
+        response = RedirectResponse(f"/accounts/{account_id}/oauth", status_code=303)
+        if nonce:
+            response.set_cookie(
+                OAUTH_CALLBACK_COOKIE, nonce, max_age=600, path=OAUTH_CALLBACK_PATH,
+                secure=True, httponly=True, samesite="none")
+        return response
+
     @app.post("/accounts", response_class=HTMLResponse)
-    def account_add(request: Request, csrf: str = Form(""), label: str = Form(""),
-                    provider: str = Form("custom"), host: str = Form(""),
+    def account_add(request: Request, csrf: str = Form(""),
+                    email: str = Form(""), label: str = Form(""),
+                    provider: str = Form("outlook"),
+                    host: str = Form(MICROSOFT_HOST),
                     port: int = Form(993), username: str = Form(""),
                     folder: str = Form("Junk"), interval: int = Form(30)):
         sess, denial = guard(request)
@@ -265,28 +323,65 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return denial
         if not valid_csrf(sess, csrf):
             return invalid_csrf()
-        if (provider not in {"outlook", "gmail", "custom"}
-                or not 1 <= len(label.strip()) <= 80
-                or not re.fullmatch(r"[a-zA-Z0-9.-]{1,253}", host)
-                or not 1 <= port <= 65535 or not 1 <= interval <= 1440
-                or not 3 <= len(username.strip()) <= 254 or not 1 <= len(folder.strip()) <= 120):
-            return HTMLResponse("Invalid account configuration", status_code=400)
-        with store.db() as con:
-            con.execute("INSERT INTO accounts(label,provider,host,port,username,folder,interval_minutes,created_at) "
-                        "VALUES(?,?,?,?,?,?,?,?)",
-                        (label.strip(), provider, host.lower(), port, username.strip(),
-                         folder.strip(), interval, int(time.time())))
-        store.audit("account_draft_created", "A disabled account connection draft was saved")
-        return RedirectResponse("/accounts", status_code=303)
+        if email and username and email.strip().casefold() != username.strip().casefold():
+            return HTMLResponse("Conflicting email address fields", status_code=400)
+        try:
+            draft = validate_draft(
+                email=email or username, nickname=label, provider=provider,
+                host=host, port=port, folder=folder, interval=interval)
+            new_id = create_pending(store, draft)
+        except OnboardingError as error:
+            code = 409 if "already listed" in str(error) or "Maximum" in str(error) else 400
+            return HTMLResponse(str(error), status_code=code)
+        # Prepare a one-time Microsoft URL immediately when existing app
+        # registration supports it. This never performs a login on behalf
+        # of the owner or authorizes deletion.
+        try:
+            nonce = prepare_browser_flow(request, sess, new_id,
+                                         draft["username"])
+        except OAuthError as error:
+            # The inert pending draft remains, but surface the actionable
+            # error instead of silently hiding the failed sign-in setup.
+            nonce = None
+            with app.state.oauth_lock:
+                app.state.oauth_feedback[(new_id, sess["csrf"])] = {
+                    "message": str(error)[:350],
+                }
+        return account_oauth_redirect(new_id, nonce)
 
     def oauth_account(account_id: int) -> dict:
         with store.db() as con:
-            account = con.execute(
-                "SELECT id,label,provider,username FROM accounts WHERE id=?", (account_id,)
-            ).fetchone()
+            account = load_account(con, account_id)
         if not account or account["provider"] != "outlook":
             raise HTTPException(status_code=404, detail="Microsoft account not found")
-        return dict(account)
+        return account
+
+    def post_authorization_probe(account: dict, account_id: int,
+                                 access_token: str) -> None:
+        """Automatically verify staged Junk access; never fetch or delete mail.
+
+        Credential authorization and folder access are separate, independently
+        displayed statuses. Failure leaves securely saved authorization intact,
+        while keeping a clear follow-up for a user to retry the read-only test.
+        Imported live accounts keep their existing independent safety policy.
+        """
+        app.state.previews.pop(account_id, None)
+        if not account["pending"]:
+            return
+        try:
+            checked = probe_junk_folder(
+                account["username"], account["folder"], access_token)
+        except (PreviewError, OAuthError, OSError, TimeoutError):
+            app.state.previews[account_id] = {"folder_verified": False,
+                "error": "Junk folder access could not be verified",
+                "examined": 0, "matched": 0, "total_junk_uids": 0,
+                "truncated": False}
+            store.audit("pending_account_junk_test_failed",
+                        "Read-only folder verification failed after authorization")
+        else:
+            app.state.previews[account_id] = checked
+            store.audit("pending_account_junk_test_passed",
+                        "Read-only folder verification succeeded after authorization")
 
     def oauth_page(request: Request, account: dict, error=None, notice=None,
                    browser_error=None):
@@ -314,6 +409,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             safe_browser = {
                 "authorization_url": browser_flow["authorization_url"],
                 "expires_at": browser_flow["expires_at"],
+                "automatic": browser_flow.get("automatic", False),
             } if browser_flow and browser_flow["owner_csrf"] == sess["csrf"] else None
         return render(request, "oauth.html", active="accounts", sess=sess,
                       account=account, flow=safe_flow, browser_flow=safe_browser,
@@ -366,7 +462,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return oauth_page(request, account, notice=message)
         try:
             verify_imap_auth(account["username"], tokens["access_token"])
-            app.state.token_vault.save(account_id, tokens)
+            app.state.token_vault.save(
+                account_id, tokens, auth_type="public",
+                client_id=flow["settings"]["client_id"])
+            post_authorization_probe(account, account_id, tokens["access_token"])
         except OAuthError as error:
             return oauth_page(request, account, error=str(error))
         finally:
@@ -386,13 +485,105 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return invalid_csrf()
         account = oauth_account(account_id)
         try:
-            flow = start_browser_auth(account["username"])
+            nonce = prepare_browser_flow(request, sess, account_id,
+                                         account["username"])
         except OAuthError as error:
             return oauth_page(request, account, error=str(error))
-        flow["owner_csrf"] = sess["csrf"]
+        return account_oauth_redirect(account_id, nonce)
+
+    @app.post("/oauth/microsoft/callback", response_class=HTMLResponse,
+              include_in_schema=False)
+    def microsoft_form_post_callback(
+            request: Request, code: str = Form(""), state: str = Form(""),
+            error: str = Form("")):
+        """Registered HTTPS Microsoft callback; never emit the one-time code.
+
+        This is a foreign-origin form POST, so its protection is a high-entropy
+        one-use OAuth state, independent browser-binding cookie, and PKCE.
+        The cross-site callback cannot use the administrative Strict cookie.
+        """
+        form_type = request.headers.get("content-type", "").split(";", 1)[0].lower()
+        length = request.headers.get("content-length", "")
+        origin = request.headers.get("origin", "")
+        if (form_type != "application/x-www-form-urlencoded"
+                or (length and (not length.isdecimal() or int(length) > 8192))
+                or origin not in ("", "null", "https://login.microsoftonline.com")
+                or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", state)
+                or not request.url.scheme == "https"):
+            return HTMLResponse("Invalid Microsoft authorization response", status_code=400)
+        nonce = request.cookies.get(OAUTH_CALLBACK_COOKIE, "")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{30,100}", nonce):
+            return HTMLResponse("Authorization browser binding missing", status_code=403)
         with app.state.oauth_lock:
-            app.state.oauth_code_flows[account_id] = flow
-        return RedirectResponse(f"/accounts/{account_id}/oauth", status_code=303)
+            matched = next((
+                (account_id, flow)
+                for account_id, flow in app.state.oauth_code_flows.items()
+                if (flow.get("automatic") and isinstance(flow.get("state"), str)
+                    and hmac.compare_digest(flow["state"], state))
+            ), None)
+            if not matched:
+                return HTMLResponse("Authorization expired or already used",
+                                    status_code=409)
+            account_id, flow = matched
+            expected = flow.get("callback_binding_sha256", "")
+            configured_redirect = os.environ.get("FV_OAUTH_HTTPS_CALLBACK_URL", "")
+            if (not isinstance(expected, str)
+                    or not hmac.compare_digest(
+                        hashlib.sha256(nonce.encode()).hexdigest(), expected)
+                    or flow.get("expires_at", 0) <= int(time.time())
+                    or flow.get("redirect_uri") != configured_redirect
+                    or str(request.url).split("?", 1)[0] != configured_redirect):
+                return HTMLResponse("Authorization binding or callback rejected",
+                                    status_code=403)
+            # Consume only the matched one-use flow, before any token exchange.
+            app.state.oauth_code_flows.pop(account_id, None)
+        tokens = None
+        approved = False
+        try:
+            account = oauth_account(account_id)
+            if (not code and not error) or len(code) > 4096 or len(error) > 80:
+                raise OAuthError("Invalid Microsoft response")
+            # No authorization code appears in a browser URL, logs, or audit.
+            callback_url = flow["redirect_uri"] + "?" + urlencode({
+                    "code": code, "state": state, **({"error": error} if error else {})
+                })
+            tokens = redeem_browser_auth(flow, callback_url)
+            verify_imap_auth(account["username"], tokens["access_token"])
+            app.state.token_vault.save(
+                account_id, tokens,
+                auth_type="web" if flow.get("automatic") else "public",
+                client_id=flow["client_id"])
+            post_authorization_probe(account, account_id, tokens["access_token"])
+            store.audit("microsoft_oauth_connected",
+                        "HTTPS form_post with PKCE and read-only IMAP verified")
+            approved = True
+        except (OAuthError, OSError, TypeError, KeyError):
+            store.audit("microsoft_browser_auth_failed", "stage=https_callback")
+        finally:
+            if tokens is not None:
+                tokens.clear()
+            flow.clear()
+        # A one-click return avoids replacing a Strict session cookie during
+        # a cross-site redirect chain; no user/email/secret is shown.
+        response = HTMLResponse(
+            '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+            '<title>Microsoft connection · Filter Vision</title>'
+            '<link rel="stylesheet" href="/static/style.css"></head>'
+            '<body><main class="content"><div class="panel">'
+            + ('<h1>Microsoft sign-in complete</h1><p>IMAP authorization '
+               'was verified and encrypted credentials were saved.</p>'
+               '<p>Junk access has been checked read-only. Return to Accounts to see the result.</p>'
+               if approved else
+               '<h1>Microsoft connection not completed</h1><p>Authorization '
+               'could not be verified. No filtering approval was changed.</p>')
+            + '<p><a class="btn primary" href="/accounts">Return to Accounts</a></p>'
+            '</div></main></body></html>',
+            status_code=200 if approved else 400)
+        response.delete_cookie(
+            OAUTH_CALLBACK_COOKIE, path=OAUTH_CALLBACK_PATH, secure=True,
+            httponly=True, samesite="none")
+        return response
 
     @app.post("/accounts/{account_id}/oauth/browser/finish", response_class=HTMLResponse)
     def oauth_browser_finish(request: Request, account_id: int,
@@ -456,7 +647,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                               "or could not be reached. No account was connected. "
                               "Please start a fresh sign-in; IMAP diagnostics may be needed.")
             try:
-                app.state.token_vault.save(account_id, tokens)
+                app.state.token_vault.save(
+                    account_id, tokens, auth_type="public",
+                    client_id=flow["client_id"])
+                post_authorization_probe(account, account_id, tokens["access_token"])
             except (OSError, OAuthError, ValueError):
                 return failed("token_storage",
                               "Microsoft authorization and IMAP validation succeeded, but "
@@ -481,9 +675,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if not app.state.token_vault.connected(account_id):
             return HTMLResponse("Authorize this account with Microsoft first", status_code=409)
         with store.db() as con:
-            account_row = con.execute("SELECT folder FROM accounts WHERE id=?",
-                                      (account_id,)).fetchone()
-            rules = [dict(row) for row in con.execute(
+            # New pending accounts have no live-scoped rules. Never preview
+            # original account scopes against a pending connection.
+            rules = [] if account["pending"] else [dict(row) for row in con.execute(
                 "SELECT r.id,r.kind,r.pattern FROM rules r "
                 "JOIN rule_scopes s ON s.rule_id=r.id "
                 "WHERE s.account_id=? AND r.kind='legacy_raw_header' "
@@ -491,8 +685,17 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             )]
         try:
             token = access_token_for(account_id, account["username"], app.state.token_vault)
-            result = scan_junk_preview(account["username"], account_row["folder"], rules, token)
-        except (OAuthError, PreviewError):
+            result = (probe_junk_folder(account["username"], account["folder"], token)
+                      if account["pending"] else
+                      scan_junk_preview(account["username"], account["folder"], rules, token))
+        except (OAuthError, PreviewError, OSError, TimeoutError):
+            if account["pending"]:
+                app.state.previews[account_id] = {
+                    "folder_verified": False,
+                    "error": "Junk folder access could not be verified",
+                    "examined": 0, "matched": 0, "total_junk_uids": 0,
+                    "truncated": False,
+                }
             return HTMLResponse("Read-only preview failed; check account authorization and Junk access",
                                 status_code=502)
         app.state.previews[account_id] = result
@@ -566,8 +769,164 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                       catalog=state["catalog"], catalog_scanned=state["catalog_scanned"],
                       connected_accounts=connected_junk_accounts(),
                       manual_fields=FIELD_OPTIONS, manual_operators=OPERATORS,
-                      manual_report=manual_report, manual_input=manual_input or {},
+                      manual_report=(manual_report if manual_report is not None
+                                     else state.get("manual_report")),
+                      manual_input=(manual_input if manual_input is not None
+                                    else state.get("manual_input") or {}),
                       error=error, status=status)
+
+    @app.get("/analyze/junk/select", include_in_schema=False)
+    @app.get("/analyze/junk/scan", include_in_schema=False)
+    @app.get("/analyze/manual", include_in_schema=False)
+    def analyze_old_post_url(request: Request):
+        # Safe for refresh, copied links, and browser Back/Forward history.
+        # Never reproduce a POST or access Microsoft IMAP from a GET.
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        return RedirectResponse("/analyze", status_code=303)
+
+    def header_discovery_page(request: Request, sess: dict,
+                              *, error=None, status=200):
+        report = app.state.header_discovery.get(sess["csrf"])
+        return render(
+            request, "header_discovery.html", active="analyze", sess=sess,
+            report=report, connected_accounts=[
+                account for account in connected_junk_accounts()
+                if account["id"] in (1, 2)],
+            limit_per_account=MAX_PER_ACCOUNT,
+            max_control_files=MAX_CONTROL_FILES,
+            error=error, status=status,
+            saved=(request.query_params.get("saved") == "1"))
+
+    @app.get("/analyze/headers", response_class=HTMLResponse)
+    def show_header_discovery(request: Request):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        return header_discovery_page(request, sess)
+
+    @app.post("/analyze/headers/discover", response_class=HTMLResponse)
+    def discover_header_signatures(request: Request, csrf: str = Form("")):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess, csrf):
+            return invalid_csrf()
+        accounts = [
+            acc for acc in connected_junk_accounts() if acc["id"] in (1, 2)]
+        if not accounts:
+            return header_discovery_page(
+                request, sess,
+                error="No approved Microsoft Junk account is connected", status=409)
+        if not app.state.header_discovery.begin_scan():
+            return header_discovery_page(
+                request, sess,
+                error="Another header scan is running or the 60-second scan "
+                      "cooldown is active. Review the existing report before retrying.",
+                status=429)
+        samples, stats = [], []
+        try:
+            try:
+                for account in accounts:
+                    token = access_token_for(
+                        account["id"], account["username"], app.state.token_vault)
+                    group, metadata = scan_headers(account, token)
+                    samples.extend(group)
+                    stats.append(metadata)
+                if not samples:
+                    raise DiscoveryError("No readable Junk headers in the selected window")
+                report = analyze_samples(samples, store, stats)
+            except (DiscoveryError, OAuthError, BrowseError, ValueError, OSError):
+                return header_discovery_page(
+                    request, sess,
+                    error="Read-only header discovery failed or Junk had no readable "
+                          "headers. Check the Microsoft connections and try again.",
+                    status=409)
+        finally:
+            app.state.header_discovery.finish_scan()
+        # This cache contains only derived grouping and bounded sender/subject
+        # metadata; no raw headers, MIME, mailbox UIDs or OAuth tokens.
+        app.state.header_discovery.put(sess["csrf"], report)
+        store.audit("header_discovery_reviewed",
+                    f"accounts={len(stats)} samples={len(samples)} "
+                    f"groups={len(report['groups'])}")
+        return RedirectResponse("/analyze/headers", status_code=303)
+
+    @app.post("/analyze/headers/controls", response_class=HTMLResponse)
+    async def header_control_upload(
+            request: Request, csrf: str = Form(""),
+            files: list[UploadFile] = File(...)):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess, csrf):
+            return invalid_csrf()
+        if not 1 <= len(files) <= MAX_CONTROL_FILES:
+            return header_discovery_page(
+                request, sess, error="Select 1–8 legitimate .eml controls", status=400)
+        # No body bytes or mailboxes are stored, logged or added to the report.
+        controls, spent = [], 0
+        try:
+            for item in files:
+                chunks, size = [], 0
+                while chunk := await item.read(64 * 1024):
+                    size += len(chunk)
+                    spent += len(chunk)
+                    if size > MAX_FILE_BYTES or spent > MAX_CONTROL_BYTES:
+                        raise DiscoveryError("Legitimate samples exceed upload limits")
+                    chunks.append(chunk)
+                controls.append(benign_header_bytes(
+                    item.filename or "", b"".join(chunks)))
+            result = app.state.header_discovery.controls(sess["csrf"], controls)
+        except (DiscoveryError, ValueError):
+            return header_discovery_page(
+                request, sess, error="Control upload invalid or analysis expired. "
+                                     "Use 1–8 .eml messages (2 MiB each, 10 MiB total).",
+                status=400)
+        store.audit("header_discovery_controls_compared",
+                    f"controls={len(controls)} groups={len(result['groups'])}")
+        return RedirectResponse("/analyze/headers", status_code=303)
+
+    @app.post("/analyze/headers/draft", response_class=HTMLResponse)
+    def save_header_discovery_draft(
+            request: Request, csrf: str = Form(""), token: str = Form("")):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess, csrf):
+            return invalid_csrf()
+        report = app.state.header_discovery.get(sess["csrf"])
+        if not report:
+            return header_discovery_page(
+                request, sess, error="Analysis expired. Scan Junk again.", status=410)
+        candidate = next(
+            (g for g in report["groups"] if g["token"] == token), None)
+        if candidate is None:
+            return header_discovery_page(
+                request, sess, error="Unknown or expired candidate", status=409)
+        if candidate["controls_matched"] is not None and candidate["controls_matched"] > 0:
+            return header_discovery_page(
+                request, sess,
+                error="This candidate matched a legitimate control. "
+                      "It cannot be saved from Header Discovery.",
+                status=409)
+        # Saving an explicit selection only produces an inactive, unscoped
+        # draft. Existing duplicates are rejected. Root authorization and
+        # a fresh bounded read-only preview are separate operations.
+        try:
+            result = save_disabled_drafts(store, [
+                (candidate["kind"], candidate["field"], candidate["value"])])
+        except ValueError:
+            return header_discovery_page(
+                request, sess, error="Candidate changed or is already saved",
+                status=409)
+        if result != 1:
+            return header_discovery_page(
+                request, sess, error="Candidate already exists as a saved rule",
+                status=409)
+        store.audit("header_discovery_draft_saved", "count=1")
+        return RedirectResponse("/analyze/headers?saved=1", status_code=303)
 
     @app.get("/analyze", response_class=HTMLResponse)
     def analyze(request: Request):
@@ -601,7 +960,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return analyze_page(request, sess, error=str(exc), status=400)
         app.state.analysis_memory.write(sess["csrf"], samples=samples)
         store.audit("analyze_uploaded", f"count={len(samples)}")
-        return analyze_page(request, sess)
+        return RedirectResponse("/analyze", status_code=303)
 
     @app.post("/analyze/junk/scan", response_class=HTMLResponse)
     def scan_junk_for_analysis(request: Request, csrf: str = Form("")):
@@ -633,7 +992,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                                 error=f"{failures} Junk folder(s) could not be read. "
                                       "Reconnect an affected Microsoft account and scan again.",
                                 status=502 if not catalog else 200)
-        return analyze_page(request, sess)
+        return RedirectResponse("/analyze", status_code=303)
 
     @app.post("/analyze/junk/select", response_class=HTMLResponse)
     def analyze_selected_junk(request: Request, csrf: str = Form(""),
@@ -686,7 +1045,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         app.state.analysis_memory.write(sess["csrf"], samples=samples)
         store.audit("analyze_junk_selected",
                     f"count={len(samples)} accounts={len(buckets)}")
-        return analyze_page(request, sess)
+        return RedirectResponse("/analyze", status_code=303)
 
     @app.post("/analyze/manual", response_class=HTMLResponse)
     def evaluate_manual(request: Request, csrf: str = Form(""),
@@ -708,7 +1067,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                                 manual_input=inputs, status=400)
         store.audit("analyze_manual_evaluated",
                     f"sample_count={result['total']} matched={result['count']}")
-        return analyze_page(request, sess, manual_report=result, manual_input=inputs)
+        try:
+            app.state.analysis_memory.set_manual_report(sess["csrf"], result, inputs)
+        except ValueError:
+            return analyze_page(request, sess, error="Analysis expired. Select messages again.",
+                                status=410)
+        return RedirectResponse("/analyze#manual-evaluate", status_code=303)
 
     @app.post("/analyze/candidate", response_class=HTMLResponse)
     def save_analyzed_candidate(request: Request, csrf: str = Form(""),
@@ -890,6 +1254,18 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                         and r["enabled"] == 0 and r["action"] == "draft"
                         and (r["kind"] in DRAFT_KINDS or r["id"] in managed_custom)
                         and r["id"] not in scope_ids}
+        # Owner may delete any custom rule, including currently root-approved
+        # ones. The original 22 imported signatures remain immutable and
+        # recoverable; a separate root transition may disable them instead.
+        # Live custom deletion ALWAYS uses the root helper; a UI hint never
+        # grants server-side access to the protected SQLite/root files.
+        deletable_ids = set()
+        if not activation_error:
+            deletable_ids = {r["id"] for r in rules
+                             if r["kind"] != "legacy_raw_header"
+                             and r["kind"] in DRAFT_KINDS
+                             and r["enabled"] == 0 and r["action"] == "draft"
+                             and r["id"] not in scope_ids}
         approved_ids = active_legacy
         control = control_view(store.directory)
         changed = request.query_params.get("changed", "")
@@ -924,6 +1300,15 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                           "Rule change not confirmed; check service status")
         bulk_message = ""
         bulk_waiting = False
+        bulk_failed = False
+        if request.query_params.get("bulk_error") == "protected":
+            bulk_failed = True
+            bulk_message = (
+                "Delete selected was blocked. The selection includes an "
+                "original protected signature, an invalid rule, or a rule "
+                "whose approvals could not be verified. Nothing was deleted. "
+                "Original signatures remain recoverable; use Disable "
+                "selected to stop their filtering.")
         done = request.query_params.get("bulk_done","")
         count = request.query_params.get("count","")
         if done in ("deleted","duplicated") and count.isdecimal() and 0 < int(count) <= MAX_RULES_BULK:
@@ -938,9 +1323,19 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             matches = (last.get("batch_id") == batch["batch_id"]
                        and last.get("action") == "rules-" + batch["action"])
             if matches and last.get("state") == "success":
-                observed = all((rid in active_legacy if rid in legacy_ids
-                                else rid in custom_active) == batch["activate"]
-                               for rid in batch["ids"])
+                if batch["action"] == "delete":
+                    # Deletion success includes root-policy approval and
+                    # managed-overlay retirement, not just SQLite absence.
+                    observed = (not any(r["id"] in batch["ids"] for r in rules)
+                                and not any(rid in custom_active
+                                            or rid in managed_custom
+                                            for rid in batch["ids"])
+                                and not activation_error)
+                else:
+                    observed = all(
+                        (rid in active_legacy if rid in legacy_ids
+                         else rid in custom_active) == batch["activate"]
+                        for rid in batch["ids"])
                 bulk_message = (f"Bulk {batch['action']} verified for "
                                 f"{len(batch['ids'])} selected rule(s)." if observed
                                 else "Bulk change finished but the protected rule state could not be confirmed.")
@@ -959,8 +1354,23 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                       accounts=accounts, review_requests=reviews,
                       control=control, change_result=result,
                       change_waiting=waiting or bulk_waiting,
-                      bulk_message=bulk_message)
+                      bulk_message=bulk_message, bulk_failed=bulk_failed,
+                      deletable_ids=deletable_ids)
 
+
+    @app.get("/rules/consolidate", response_class=HTMLResponse)
+    def rules_consolidation(request: Request):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        try:
+            report = read_only_report(store)
+        except ConsolidationError:
+            return HTMLResponse(
+                "The saved rule set is too large or inconsistent for a complete "
+                "read-only review. Nothing was modified.", status_code=409)
+        return render(request, "rule_consolidation.html", active="rules",
+                      sess=sess, report=report)
 
     @app.post("/rules/bulk", response_class=HTMLResponse)
     def rules_bulk_action(request: Request, csrf: str = Form(""),
@@ -988,8 +1398,41 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 ids = [int(i) for i in selected]
             validate_ids(ids)
             if operation == "delete":
-                count = delete_rules(store, ids)
-                return RedirectResponse(f"/rules?bulk_done=deleted&count={count}", status_code=303)
+                with store.db() as con:
+                    sources = [
+                        con.execute("SELECT * FROM rules WHERE id=?", (rid,)).fetchone()
+                        for rid in ids]
+                if any(source is None for source in sources):
+                    return RedirectResponse("/rules?bulk_error=protected", status_code=303)
+                if any(source["kind"] == "legacy_raw_header" for source in sources):
+                    return RedirectResponse("/rules?bulk_error=protected", status_code=303)
+                # A pure inactive draft can still be deleted directly, using
+                # its existing atomic draft_guard. Any root-managed custom
+                # selection must instead be processed and verified by root.
+                approved = {x["id"] for x in read_approvals()}
+                managed = read_managed()
+                root_managed = approved | {x["id"] for x in managed["custom"]}
+                if not any(rid in root_managed for rid in ids):
+                    count = delete_rules(store, ids)
+                    return RedirectResponse(
+                        f"/rules?bulk_done=deleted&count={count}", status_code=303)
+                control = control_view(store.directory)
+                if not control["control_installed"] or control["request_pending"]:
+                    return RedirectResponse("/rules?bulk_error=protected", status_code=303)
+                policy = load_policy()
+                accounts = sorted(policy["accounts"])
+                entries = [
+                    {"id": int(source["id"]), "sha256": source_digest(dict(source))}
+                    for source in sources]
+                batch_id = secrets.token_hex(12)
+                if not request_rules_bulk(
+                        store.directory, entries, accounts, "rules-delete", batch_id):
+                    return RedirectResponse("/rules?bulk_error=protected", status_code=303)
+                app.state.analysis_memory.set_rules_batch(sess["csrf"], {
+                    "batch_id": batch_id, "ids": ids,
+                    "activate": False, "action": "delete"})
+                store.audit("rules_bulk_delete_control_queued", f"count={len(ids)}")
+                return RedirectResponse(f"/rules?bulk={batch_id}", status_code=303)
             if operation == "duplicate":
                 count = duplicate_rules(store, ids)
                 return RedirectResponse(f"/rules?bulk_done=duplicated&count={count}", status_code=303)
@@ -1060,6 +1503,13 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return RedirectResponse(f"/rules?bulk={batch_id}",status_code=303)
         except (RuleManagementError, ActivationError, ManagedError, LiveSafetyError,
                 ApprovalPreviewError, ControlError, OSError, ValueError, TypeError) as exc:
+            if (operation == "delete" and isinstance(exc, RuleManagementError)
+                    and exc.status_code == 409):
+                # PRG: show the rejection inside the protected Rules page,
+                # never expose a raw unstyled /rules/bulk error document.
+                # A failed all-or-nothing transaction deletes nothing.
+                return RedirectResponse("/rules?bulk_error=protected",
+                                        status_code=303)
             if isinstance(exc, RuleManagementError):
                 return HTMLResponse(str(exc),status_code=exc.status_code)
             return HTMLResponse(

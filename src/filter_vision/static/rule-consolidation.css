@@ -1,0 +1,16 @@
+/* Read-only consolidation report. Existing Original/Purple/Purble palettes apply. */
+.consolidation-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px}
+.consolidation-stats .panel{display:flex;flex-direction:column;gap:7px;margin:0;min-width:0;padding:14px 17px}
+.consolidation-stats strong{font-size:21px;line-height:1.2;overflow-wrap:anywhere}
+.consolidation-table{table-layout:fixed;min-width:690px}
+.consolidation-table td{vertical-align:top}
+.consolidation-table code{display:block;white-space:normal;overflow-wrap:anywhere;margin-top:5px;max-width:100%;font-size:11px}
+.consolidation-table .consolidation-ids a{white-space:nowrap}
+.consolidation-scope{display:block;margin-top:7px}
+.consolidation-table a{color:var(--teal)}
+.consolidation-table a:hover{text-decoration:underline}
+.consolidation-table th:first-child{width:24%}
+.consolidation-table th:nth-child(2){width:37%}
+.consolidation-table th:nth-child(3){width:39%}
+@media(max-width:890px){.consolidation-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.consolidation-stats{gap:8px}.consolidation-stats .panel{padding:12px}.consolidation-stats strong{font-size:17px}}

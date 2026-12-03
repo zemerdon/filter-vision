@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Consolidate Rules{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/rule-consolidation.css?v=1">{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <p class="eyebrow">FILTER ENGINE / READ-ONLY REVIEW</p>
+    <h1>Consolidate Rules</h1>
+    <p class="muted">Compare every currently saved rule for exact duplicates,
+      possible matcher overlap and distinctive header fragments.</p>
+  </div>
+  <a class="btn small-btn" href="/rules">Back to Rules</a>
+</div>
+<div class="info">
+  <strong>Review only:</strong> This compares saved rule definitions, not actual emails.
+  Similar text is <strong>not</strong> proof that rules can safely be combined.
+  No rule is enabled, disabled, changed, removed or approved by this report.
+  Nothing is fetched from Microsoft or written to the mailbox.
+</div>
+{% if not report.verified %}
+<div class="error" role="status">
+  Protected live rule state could not be independently verified.
+  The findings below use stored database definitions only; active account
+  coverage and effective root-managed overrides are not confirmed.
+  Do not use this report to retire or replace active rules.
+</div>
+{% endif %}
+<div class="consolidation-stats">
+  <div class="panel">
+    <span class="muted small">Rules analysed</span>
+    <strong>{{ report.total }}</strong>
+  </div>
+  <div class="panel">
+    <span class="muted small">Original protected signatures</span>
+    <strong>{{ report.original_count }}</strong>
+  </div>
+  <div class="panel">
+    <span class="muted small">Verified active rules</span>
+    <strong>{{ report.active_count if report.verified else 'Not verified' }}</strong>
+  </div>
+  <div class="panel">
+    <span class="muted small">Exact-match groups</span>
+    <strong>{{ report.duplicates|length }}</strong>
+  </div>
+</div>
+<div class="panel" id="consolidate-duplicates">
+  <h2>Exact duplicate matchers <span class="pill">{{ report.duplicates|length }}</span></h2>
+  <p class="muted small">Identical case-insensitive conditions, including
+    legacy/custom raw-header rules that use the same literal matcher.
+    Different account scopes, approval states or protected origins can make
+    two identical conditions operationally different. No removal is proposed.</p>
+  {% if report.duplicates %}
+  <div class="table-wrap">
+    <table class="consolidation-table">
+      <thead><tr><th>Rule IDs</th><th>Matcher</th><th>Scope assessment</th></tr></thead>
+      <tbody>
+      {% for group in report.duplicates %}
+        <tr>
+          <td class="consolidation-ids">{% for id in group.ids %}
+            <a href="/rules/{{ id }}/edit">#{{ id }}</a>{% if not loop.last %}, {% endif %}
+          {% endfor %}</td>
+          <td class="value-cell"><span class="muted small">{{ group.rule.kind.replace('_',' ')|title }}</span>
+            <code>{{ group.rule.pattern }}</code></td>
+          <td>{{ group.scope }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No identical matcher definitions were found.</p>
+  {% endif %}
+  {% if report.duplicates_truncated %}<p class="muted">Results capped for display; no rule changes were made.</p>{% endif %}
+</div>
+<div class="panel" id="consolidate-overlaps">
+  <h2>Potential overlapping rules <span class="pill">{{ report.overlaps|length }}</span></h2>
+  <p class="muted small">These are strictly limited to relationships supported by
+    the current matching code: shorter raw-header substrings, same-header
+    substring conditions, or an exact sender within an exact sender domain.
+    A broader rule may also match unrelated legitimate Junk messages,
+    so an overlap is <strong>not</strong> permission to remove the narrower rule.</p>
+  {% if report.overlaps %}
+  <div class="table-wrap">
+    <table class="consolidation-table">
+      <thead><tr><th>Broader condition</th><th>Narrower condition</th><th>Relationship / scope</th></tr></thead>
+      <tbody>
+      {% for item in report.overlaps %}
+        <tr>
+          <td class="value-cell"><a href="/rules/{{ item.broader.id }}/edit">#{{ item.broader.id }}</a>
+            <code>{{ item.broader.pattern }}</code></td>
+          <td class="value-cell"><a href="/rules/{{ item.narrower.id }}/edit">#{{ item.narrower.id }}</a>
+            <code>{{ item.narrower.pattern }}</code></td>
+          <td>{{ item.reason }}<span class="muted small consolidation-scope">{{ item.scope }}</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No supported syntactic containment relationships were found.</p>
+  {% endif %}
+  {% if report.overlaps_truncated %}<p class="muted">Showing the first 64 relationships, with no automatic changes.</p>{% endif %}
+</div>
+<div class="panel" id="consolidate-fragments">
+  <h2>Shared header-fragment hypotheses <span class="pill">{{ report.fragments|length }}</span></h2>
+  <p class="muted small">Possible common campaign markers extracted from two or more
+    <strong>different saved rules</strong>, grouped by their explicit header
+    when available. Rotating parts may differ. These strings have
+    <strong>not</strong> been tested against email headers or legitimate-mail
+    controls; they are not ready-to-enable rules.</p>
+  {% if report.fragments %}
+  <div class="table-wrap">
+    <table class="consolidation-table">
+      <thead><tr><th>Header evidence</th><th>Shared text (hypothesis only)</th><th>Existing rules</th></tr></thead>
+      <tbody>
+      {% for item in report.fragments %}
+        <tr>
+          <td>{{ item.field }}</td>
+          <td class="value-cell"><code>{{ item.value }}</code></td>
+          <td class="consolidation-ids">{{ item.count }} rules:
+          {% for id in item.ids %}<a href="/rules/{{ id }}/edit">#{{ id }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+            <span class="muted small consolidation-scope">{{ item.scope }}</span>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No distinctive shared fragment was found among saved rule strings.
+    That does not mean messages lack common campaign headers.</p>
+  {% endif %}
+</div>
+<div class="info">
+  <strong>Next safe step:</strong> Use <a href="/analyze">Analyze Email</a> to
+  compare actual selected Junk emails, then test narrow candidates against
+  legitimate mail and review per-account coverage. The original 22 signatures,
+  their protected scopes and every active rule remain unchanged.
+</div>
+{% endblock %}

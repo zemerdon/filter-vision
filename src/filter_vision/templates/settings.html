@@ -4,6 +4,68 @@
 <div class="heading"><div><p class="eyebrow">INSTANCE CONFIGURATION</p>
 <h1>Settings</h1><p class="muted">Live cleaner controls, scheduling and security.</p></div></div>
 
+<section class="panel ui-appearance" id="ui-appearance" aria-labelledby="fv-ui-heading">
+  <div class="ui-appearance-heading">
+    <div>
+      <h2 id="fv-ui-heading">UI Appearance &amp; Layout</h2>
+      <p class="muted small">Inspired by Media Vision's display controls, adapted for Filter Vision. Changes apply immediately across pages and stay in this browser. No cleaner or account settings change.</p>
+    </div>
+    <button id="fv-ui-reset" class="btn small-btn" type="button">Reset UI defaults</button>
+  </div>
+  <div class="ui-appearance-grid">
+    <label for="fv-ui-density">Display density
+      <select id="fv-ui-density" aria-label="Display density">
+        <option value="comfortable">Comfortable</option>
+        <option value="compact">Compact</option>
+        <option value="ultraCompact">Ultra Compact</option>
+      </select>
+    </label>
+    <label for="fv-ui-font">Font size
+      <select id="fv-ui-font" aria-label="UI font size">
+        <option value="small">Small</option>
+        <option value="normal" selected>Normal</option>
+        <option value="large">Large</option>
+      </select>
+    </label>
+    <label for="fv-ui-sidebar">Sidebar spacing
+      <select id="fv-ui-sidebar" aria-label="Sidebar spacing">
+        <option value="normal" selected>Normal</option>
+        <option value="compact">Compact</option>
+        <option value="ultraCompact">Ultra Compact</option>
+      </select>
+    </label>
+    <div class="ui-appearance-toggles">
+      <label for="fv-ui-borders"><input type="checkbox" id="fv-ui-borders" checked> Show table borders</label>
+      <label for="fv-ui-motion"><input type="checkbox" id="fv-ui-motion"> Reduce motion</label>
+    </div>
+  </div>
+  <details class="ui-spacing-details">
+    <summary>Spacing &amp; Padding (advanced)</summary>
+    <p class="small muted">Adjust table rows, page margins, button widths and sidebar links separately. Use Preset to follow the selected density.</p>
+    <div class="ui-spacing-grid">
+      {% for key, label, minimum, maximum in [
+        ('table','Table Cell Padding',2,18),
+        ('page','Page Padding',8,48),
+        ('controls','Control Padding',4,24),
+        ('sidebar','Sidebar Link Padding',2,18),
+        ('forms','Form Row Spacing',4,28)] %}
+      <div class="ui-spacing-control" data-ui-spacing="{{ key }}">
+        <div class="ui-spacing-heading">
+          <label for="fv-spacing-{{ key }}">{{ label }}</label>
+          <output for="fv-spacing-{{ key }}" data-spacing-value="{{ key }}">Preset</output>
+        </div>
+        <div class="ui-spacing-inputs">
+          <input type="range" id="fv-spacing-{{ key }}" min="{{ minimum }}" max="{{ maximum }}" step="1"
+                 aria-label="{{ label }} in pixels" data-spacing-range="{{ key }}">
+          <button type="button" class="btn small-btn" data-spacing-reset="{{ key }}">Use preset</button>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </details>
+  <p id="fv-ui-feedback" class="muted small" role="status" aria-live="polite">Display preferences are stored in this browser.</p>
+</section>
+
 <div class="panel" id="cleaner-service">
   <h2>Cleaner Service</h2>
   <p class="muted">Systemd-backed status for the root-approved Microsoft Junk cleaner. <a href="/settings#cleaner-service">Refresh status</a> to see the latest result.</p>

@@ -35,12 +35,34 @@ document.addEventListener("DOMContentLoaded", () => {
     const boxes = controls.filter(el => el.name === "selected");
     const master = controls.find(el => el.name === "select_all");
     const status = document.querySelector('[data-rule-count="' + form.id + '"]');
+    const deleteButton = document.querySelector('[data-rule-delete="' + form.id + '"]');
+    const deleteNote = document.querySelector('[data-rule-delete-note="' + form.id + '"]');
     if (!master || !boxes.length) return;
     const update = () => {
-      const selected = boxes.filter(el => el.checked).length;
+      const checked = boxes.filter(el => el.checked);
+      const selected = checked.length;
+      const importedCount = checked.filter(el => !el.dataset ||
+        el.dataset.deletable !== "yes").length;
       master.checked = selected === boxes.length;
       master.indeterminate = selected > 0 && selected < boxes.length;
       if (status) status.textContent = selected + " of " + boxes.length + " rules selected";
+      if (deleteButton) deleteButton.disabled = selected === 0 ||
+        selected > 64 || importedCount > 0;
+      if (deleteNote) {
+        if (selected > 64) {
+          deleteNote.textContent = "Select no more than 64 rules for any bulk action.";
+        } else if (importedCount) {
+          deleteNote.textContent = importedCount + " selected rule(s) are original imported " +
+            "signatures and cannot be erased. Use Disable selected to stop their filtering. " +
+            "Deselect original rules to delete custom rules.";
+        } else if (selected) {
+          deleteNote.textContent = selected + " custom rule(s) selected for permanent removal. " +
+            "Active approvals will be revoked by protected control before rule deletion.";
+        } else {
+          deleteNote.textContent = "Select custom rules to delete, including active ones. " +
+            "The original 22 imported signatures remain recoverable.";
+        }
+      }
     };
     master.addEventListener("change", () => {
       boxes.forEach(box => { box.checked = master.checked; });

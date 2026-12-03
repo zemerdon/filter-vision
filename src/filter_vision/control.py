@@ -308,10 +308,10 @@ def _apply_batch_request(data_dir: Path, data: dict) -> str:
 
 def request_rules_bulk(data_dir: Path, entries: list[dict],
                        accounts: list[int], action: str, batch_id: str) -> bool:
-    """Queue one protected enable/disable transition across selected rule IDs."""
+    """Queue a protected enable/disable/delete transition across selected rules."""
     from .bulk_rule_management import MAX_RULES_BULK
     from .rule_activation import HEX
-    if (action not in ("rules-enable", "rules-disable")
+    if (action not in ("rules-enable", "rules-disable", "rules-delete")
             or type(batch_id) is not str or not re.fullmatch(r"[a-f0-9]{24}", batch_id)
             or type(entries) is not list or not 1 <= len(entries) <= MAX_RULES_BULK
             or type(accounts) is not list or not accounts or len(accounts)>2
@@ -349,7 +349,11 @@ def request_rules_bulk(data_dir: Path, entries: list[dict],
 
 
 def _apply_rules_bulk_request(data_dir: Path, data: dict) -> str:
-    from .bulk_rule_management import apply_root_bulk_rule_state, RuleManagementError
+    from .bulk_rule_management import (
+        apply_root_bulk_rule_state, delete_root_approved_rules, RuleManagementError)
+    from .rule_activation import ActivationError
+    from .managed_rules import ManagedError
+    import sqlite3
     from .storage import Store
     db_path = data_dir / "filter-vision.sqlite3"
     if db_path.is_symlink() or not db_path.is_file():
@@ -360,11 +364,16 @@ def _apply_rules_bulk_request(data_dir: Path, data: dict) -> str:
     try:
         store=Store(data_dir)
         store.audit("root_rules_bulk_attempted", f"count={len(data['entries'])} action={data['action']}")
-        result=apply_root_bulk_rule_state(
-            store,data["entries"],data["accounts"],data["action"]=="rules-enable")
+        result = (delete_root_approved_rules(
+            store, data["entries"], data["accounts"])
+            if data["action"] == "rules-delete"
+            else apply_root_bulk_rule_state(
+                store, data["entries"], data["accounts"],
+                data["action"] == "rules-enable"))
         store.audit("root_rules_bulk_changed", f"count={len(data['entries'])} action={data['action']}")
         return result
-    except (RuleManagementError,LiveSafetyError,OSError,ValueError,TypeError):
+    except (RuleManagementError, LiveSafetyError, ActivationError, ManagedError,
+            sqlite3.Error, OSError, ValueError, TypeError):
         raise ControlError("Protected bulk rule transition rejected") from None
 
 
@@ -555,7 +564,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
         data = json.loads(payload)
         if not isinstance(data, dict) or type(data.get("schema")) is not int:
             raise ControlError("Invalid control request")
-        if data["schema"] != 4 and len(payload) > 1536:
+        if data["schema"] not in (4, 5) and len(payload) > 1536:
             raise ControlError("Oversized legacy control request")
         if data["schema"] == 1:
             if (set(data) != {"schema", "action", "minutes"}
@@ -635,7 +644,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
             items=data.get("entries")
             accounts=data.get("accounts")
             if (set(data)!={"schema","action","batch_id","accounts","entries"}
-                    or data["action"] not in ("rules-enable","rules-disable")
+                    or data["action"] not in ("rules-enable","rules-disable","rules-delete")
                     or type(data["batch_id"]) is not str
                     or not re.fullmatch(r"[a-f0-9]{24}",data["batch_id"])
                     or type(items) is not list or not 1 <= len(items) <= 64

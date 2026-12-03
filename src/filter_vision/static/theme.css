@@ -1,0 +1,160 @@
+/* Theme selector layout: neutral and compact in BOTH themes.
+   The Original palette stays entirely in style.css, unchanged. */
+.topbar-title{min-width:0}
+.topbar-actions{display:flex;align-items:center;justify-content:flex-end;gap:16px;flex-wrap:wrap}
+.topbar-version{white-space:nowrap}
+.theme-picker{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:11px;letter-spacing:.3px;white-space:nowrap}
+.theme-picker select{appearance:auto;min-width:110px;min-height:31px;padding:5px 28px 5px 10px;border-radius:5px;font-size:12px;font-weight:600;color:var(--text);border:1px solid var(--line);background:var(--panel2);cursor:pointer}
+.theme-picker select:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+@media(max-width:680px){
+  .topbar{padding:8px 16px;min-height:58px}
+  .topbar-actions{gap:9px}
+  .topbar-version{font-size:9px}
+  .theme-picker{gap:5px;font-size:10px}
+  .theme-picker select{min-width:100px;max-width:125px;min-height:32px;padding:5px 21px 5px 7px;font-size:11px}
+}
+@media(max-width:380px){
+  .topbar{flex-wrap:wrap}
+  .topbar-actions{flex:1;justify-content:space-between}
+}
+
+/* Optional restrained purple. Keep almost-black/navy foundations, change
+   borders, accents and active controls, not status meaning or layout. */
+:root[data-theme="purple"]{
+  --bg:#0d1019;--panel:#171b27;--panel2:#202233;
+  --line:#3b354b;--line2:#594866;
+  --teal:#bfa4eb;--teal2:#8d70bc;
+  --text:#eeeaf6;--muted:#ada6bc;
+}
+html[data-theme="purple"] body{
+  background:radial-gradient(circle at 80% 0%,#24203b 0,transparent 38%),var(--bg)
+}
+html[data-theme="purple"] .sidebar{background:#131522ed}
+html[data-theme="purple"] .logo-mark{
+  border-color:#8063b0;color:#d4b6fa;box-shadow:0 0 12px #a276d22a
+}
+html[data-theme="purple"] nav a{color:#b5adc8}
+html[data-theme="purple"] nav a:hover{background:#242337}
+html[data-theme="purple"] nav a.selected{
+  border-color:#654e83;background:#2a233b;color:#dfc7ff;
+  box-shadow:inset 3px 0 #9976c6
+}
+html[data-theme="purple"] .text-btn:hover{color:var(--teal)}
+html[data-theme="purple"] .panel{
+  background:linear-gradient(145deg,#1b1d2a,#151824);border-color:var(--line)
+}
+html[data-theme="purple"] .panel.highlight{
+  background:linear-gradient(105deg,#262339,#191b2a);border-color:#665180
+}
+html[data-theme="purple"] .stat strong.smaller{color:#c4abea}
+html[data-theme="purple"] .stat small{color:#9790aa}
+html[data-theme="purple"] .pill{
+  border-color:#615074;background:#262337;color:#d8c5f0
+}
+html[data-theme="purple"] .pill.warning{
+  border-color:#756144;background:#2a241e;color:#f1c891
+}
+html[data-theme="purple"] .btn{
+  border-color:#5b526c;background:#292638;color:var(--text)
+}
+html[data-theme="purple"] .btn.primary{
+  background:linear-gradient(#9172bf,#73599d);
+  border-color:#af91d3;color:#fff
+}
+html[data-theme="purple"] .btn.danger-btn{
+  border-color:#84555a;background:#382329;color:#f3c4c2
+}
+html[data-theme="purple"] .info{
+  border-color:#51456b;background:#212234;color:#d7c7ed
+}
+html[data-theme="purple"] thead{background:#242336;color:#c5badc}
+html[data-theme="purple"] tr:hover td{background:#40355438}
+html[data-theme="purple"] code{background:#29263a}
+html[data-theme="purple"] input:not([type=checkbox]):not([type=radio]),
+html[data-theme="purple"] select,
+html[data-theme="purple"] textarea{
+  background:#171a29;border-color:#53495f;color:var(--text)
+}
+html[data-theme="purple"] input:focus,
+html[data-theme="purple"] select:focus,
+html[data-theme="purple"] textarea:focus{
+  outline:1px solid #a484d0;border-color:#bfa4eb
+}
+html[data-theme="purple"] .theme-picker select{
+  background:#262439;border-color:#65557c
+}
+html[data-theme="purple"] .form-grid label,
+html[data-theme="purple"] .form-col label,
+html[data-theme="purple"] .rule-edit-form>label,
+html[data-theme="purple"] .manual-evaluate-form label{color:#c6bdda}
+html[data-theme="purple"] .account-wizard{border-color:#65517b}
+html[data-theme="purple"] .account-defaults{
+  background:#232237;border-color:#554568
+}
+html[data-theme="purple"] .account-advanced{border-color:var(--line)}
+html[data-theme="purple"] .service-stats>div,
+html[data-theme="purple"] .manual-run-card,
+html[data-theme="purple"] .manual-outcome,
+html[data-theme="purple"] .email-preview,
+html[data-theme="purple"] .email-body,
+html[data-theme="purple"] .review-request-form,
+html[data-theme="purple"] .rules-table tr,
+html[data-theme="purple"] .account-table tr{
+  background:#1d202e;border-color:var(--line)
+}
+html[data-theme="purple"] .activity-time{color:#c2b3d8}
+html[data-theme="purple"] .email-expand summary,
+html[data-theme="purple"] .candidate-evidence>summary,
+html[data-theme="purple"] .account-advanced>summary{color:var(--teal)}
+html[data-theme="purple"] .manual-coverage strong{color:var(--teal)}
+html[data-theme="purple"] .manual-run-card .run-confirm{color:#e8cdc0}
+html[data-theme="purple"] .review-accounts label input,
+html[data-theme="purple"] .review-confirm input,
+html[data-theme="purple"] .rules-table input[type=checkbox]{
+  accent-color:#a884d5
+}
+html[data-theme="purple"] .account-table td::before,
+html[data-theme="purple"] .rules-table td::before{color:var(--muted)}
+html[data-theme="purple"] footer{color:#958da6}
+
+/* Purble: same original dark/navy surfaces, with the favicon's lavender
+   border/active-state accents. Unlike Purple, do not override page/sidebar,
+   cards, table rows, form, information, or other container backgrounds. */
+:root[data-theme="purble"]{
+  --line:#57476f;--line2:#705889;
+  --teal:#bfa4eb;--teal2:#9473bc
+}
+html[data-theme="purble"] .logo-mark{
+  border-color:#8063b0;color:#d4b6fa;box-shadow:0 0 12px #a276d22a
+}
+html[data-theme="purble"] nav a.selected{
+  border-color:#775a95;color:#dfc7ff;
+  box-shadow:inset 3px 0 #9976c6
+}
+html[data-theme="purble"] nav a:hover{border-color:#58466b}
+html[data-theme="purble"] .panel{border-color:var(--line)}
+html[data-theme="purble"] .panel.highlight{border-color:#80619f}
+html[data-theme="purble"] .btn{border-color:#77668b}
+html[data-theme="purble"] .btn.primary{
+  background:linear-gradient(#9172bf,#73599d);border-color:#af91d3;color:#fff
+}
+html[data-theme="purble"] .btn.danger-btn{border-color:#84555a}
+html[data-theme="purble"] .pill{border-color:#79618e;color:#d8c5f0}
+html[data-theme="purble"] .pill.warning{border-color:#756144;color:#f1c891}
+html[data-theme="purble"] .info{border-color:#665380}
+html[data-theme="purble"] .theme-picker select{border-color:#80649a}
+html[data-theme="purble"] input:not([type=checkbox]):not([type=radio]),
+html[data-theme="purble"] select,
+html[data-theme="purble"] textarea{border-color:#78658a}
+html[data-theme="purble"] input:focus,
+html[data-theme="purble"] select:focus,
+html[data-theme="purble"] textarea:focus{
+  outline:1px solid #a484d0;border-color:#bfa4eb
+}
+html[data-theme="purble"] .account-wizard{border-color:#80619f}
+html[data-theme="purble"] .account-defaults{border-color:#705889}
+html[data-theme="purble"] .review-accounts label input,
+html[data-theme="purble"] .review-confirm input,
+html[data-theme="purble"] .rules-table input[type=checkbox]{
+  accent-color:#a884d5
+}

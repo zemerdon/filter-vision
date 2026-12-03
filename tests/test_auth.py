@@ -93,8 +93,10 @@ def test_browser_origin_port_variations_and_forgery_rejection(app):
         payload = {"csrf": csrf, "label": "Browser draft", "provider": "outlook",
                    "host": "outlook.office365.com", "port": 993,
                    "username": "sample@example.com", "folder": "Junk", "interval": 30}
-        for origin in ["https://filter-vision:9494", "https://filter-vision", "null"]:
-            response = browser.post("/accounts", data=payload,
+        for index, origin in enumerate(["https://filter-vision:9494",
+                                       "https://filter-vision", "null"]):
+            response = browser.post("/accounts",
+                                    data={**payload, "username": f"sample{index}@example.com"},
                                     headers={"Origin": origin},
                                     follow_redirects=False)
             assert response.status_code == 303, (origin, response.text)

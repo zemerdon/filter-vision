@@ -1,0 +1,200 @@
+{% extends "base.html" %}
+{% block title %}Header Signature Analysis{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/header-discovery.css?v=1">{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <p class="eyebrow">SPAM INTELLIGENCE / READ-ONLY</p>
+    <h1>Header Signature Analysis</h1>
+    <p class="muted">Find stable spam-campaign fingerprints across both approved Junk accounts,
+      including rotating header identifiers and legacy-compatible raw-header patterns.</p>
+  </div>
+  <a class="btn small-btn" href="/analyze">Back to Analyze Email</a>
+</div>
+<div class="info">
+  <strong>Safety:</strong> this scan reads only headers using read-only IMAP.
+  It does not download bodies, mark mail read, change any rule, or delete messages.
+  Findings are evidence from sampled Junk, <strong>not proof of safety against legitimate mail</strong>.
+  New rules are never enabled automatically.
+</div>
+<div class="panel">
+  <h2>Scan approved Junk headers</h2>
+  <p class="muted">Up to {{ limit_per_account }} most recent messages per approved connected
+    account ({{ limit_per_account * 2 }} maximum). The result stays in this browser's
+    short-lived server session for 15 minutes and replaces an earlier discovery scan.</p>
+  {% if connected_accounts %}
+  <div class="header-discovery-accounts">
+  {% for account in connected_accounts %}
+    <span class="pill">{{ account.label }}</span>
+  {% endfor %}
+  </div>
+  <form method="post" action="/analyze/headers/discover" class="analyze-toolbar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="btn primary" type="submit">Discover common headers (read-only)</button>
+    <span class="muted small">Scans {{ connected_accounts|length }} connected approved account(s)</span>
+  </form>
+  {% else %}
+  <p class="muted">No approved Microsoft Junk account is connected.
+    <a href="/accounts">Review Accounts</a> first.</p>
+  {% endif %}
+</div>
+{% if error %}
+<div class="panel"><p class="error" role="alert">{{ error }}</p></div>
+{% endif %}
+{% if saved %}
+<div class="panel" role="status">
+  <strong>Saved an inactive, unscoped draft.</strong>
+  <p class="muted small">No rule was approved, activated or assigned to an account.
+    Review it on <a href="/rules">Rules</a>.</p>
+</div>
+{% endif %}
+{% if report %}
+<div class="header-discovery-stats">
+  <div class="panel"><span class="muted small">Junk headers analyzed</span><strong>{{ report.total }}</strong></div>
+  <div class="panel"><span class="muted small">Shared signature hypotheses</span><strong>{{ report.groups|length }}</strong></div>
+  <div class="panel"><span class="muted small">Legitimate controls</span><strong>{{ report.controls_checked }}</strong></div>
+  <div class="panel"><span class="muted small">Active policy</span>
+    <strong>{{ "Verified" if report.policy_verified else "Unverified" }}</strong></div>
+</div>
+<div class="panel">
+  <h2>Collection coverage</h2>
+  <div class="table-wrap">
+    <table class="header-discovery-table">
+      <thead><tr><th>Account</th><th>Headers analyzed</th><th>Skipped</th><th>Available in Junk</th></tr></thead>
+      <tbody>
+      {% for item in report.scans %}
+      <tr><td>{{ item.account_label }}</td><td>{{ item.examined }}</td>
+          <td>{{ item.skipped }}</td><td>{{ item.total_uids }}
+          {% if item.truncated %}<span class="muted small"> (recent {{ limit_per_account }} sampled)</span>{% endif %}
+          </td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if not report.policy_verified %}
+  <p class="error" role="status">Root-approved rule state could not be verified.
+    Existing-rule overlap is therefore unknown; absence of a known match must not be assumed.</p>
+  {% endif %}
+</div>
+<div class="panel" id="legitimate-controls">
+  <h2>Check against legitimate messages</h2>
+  <p class="muted">Optionally upload 1–{{ max_control_files }} known legitimate .eml messages.
+    They will be compared against each proposed signature using real header-matching semantics,
+    then discarded without storing bodies or raw headers. Maximum 2 MiB per file, 10 MiB total.</p>
+  <form method="post" action="/analyze/headers/controls" enctype="multipart/form-data"
+        class="analyze-toolbar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="file" name="files" accept=".eml,message/rfc822" multiple required>
+    <button class="btn small-btn" type="submit">Check legitimate controls</button>
+  </form>
+  {% if report.controls_checked %}
+  <p class="muted small">Checked {{ report.controls_checked }} legitimate control
+    message(s). Zero matches is reassuring but does <strong>not</strong> prove
+    a proposed rule will never affect legitimate mail.</p>
+  {% else %}
+  <p class="muted small">No legitimate controls checked yet. Do not interpret
+    Junk sample coverage as a false-positive rate.</p>
+  {% endif %}
+</div>
+<div class="panel">
+  <h2>Grouped header signature suggestions <span class="pill">{{ report.groups|length }}</span></h2>
+  <p class="muted">Groups are ranked by observed Junk matches and specificity,
+    not predicted safety. Named-header fragments match only that header. Legacy-style
+    fragments match the text anywhere in raw headers and require extra scrutiny.</p>
+  {% if report.groups %}
+  <div class="table-wrap">
+    <table class="header-discovery-table header-discovery-results">
+      <thead><tr><th>Header / signature</th><th>Junk coverage</th><th>Existing rules</th>
+        <th>Legitimate controls</th><th>Review</th></tr></thead>
+      <tbody>
+      {% for group in report.groups %}
+      <tr>
+        <td class="header-discovery-value">
+          <span class="pill">{{ "Named header" if group.kind == "header_contains" else "Legacy-style raw" }}</span>
+          <div class="muted small">{{ group.field }}</div>
+          <code>{{ group.value }}</code>
+          <p class="muted small">{{ group.risk }}</p>
+        </td>
+        <td>
+          <strong>{{ group.count }}/{{ report.total }}</strong> sampled Junk messages
+          <div class="muted small">{{ group.sender_count }} distinct sender(s)</div>
+          <div class="muted small">
+          {% for item in group.accounts %}
+            Account #{{ item.account_id }}: {{ item.count }}{% if not loop.last %} · {% endif %}
+          {% endfor %}
+          </div>
+          <details class="header-discovery-matches">
+            <summary>Matched messages</summary>
+            <ul>{% for idx in group.matched_indices[:12] %}
+              <li><strong>{{ report.samples[idx].subject or "(No subject)" }}</strong>
+                <span class="muted small">{{ report.samples[idx].account_label }}
+                  · {{ report.samples[idx].sender or "Unknown sender" }}</span>
+              </li>
+            {% endfor %}</ul>
+            {% if group.count > 12 %}
+              <p class="muted small">Showing 12 of {{ group.count }} matched samples.</p>
+            {% endif %}
+          </details>
+        </td>
+        <td>
+          {% if report.policy_verified %}
+            <strong>{{ group.already_covered }}/{{ group.count }}</strong>
+            <span class="muted small"> also match an existing active rule</span>
+            {% if group.existing_rule_ids %}
+              <div class="header-discovery-existing">
+              {% for rid in group.existing_rule_ids %}
+                <a href="/rules/{{ rid }}/edit">#{{ rid }}</a>{% if not loop.last %}, {% endif %}
+              {% endfor %}
+              </div>
+            {% endif %}
+            {% if group.already_saved %}<p class="muted small">Same matcher already saved</p>{% endif %}
+          {% else %}
+            <span class="muted">Unverified</span>
+          {% endif %}
+          <p class="muted small">Sample overlap only; not proof of redundancy.</p>
+        </td>
+        <td>
+          {% if report.controls_checked %}
+            {% if group.controls_matched %}
+              <span class="header-discovery-warning">{{ group.controls_matched }}
+                legitimate control(s) matched</span>
+            {% else %}
+              <span class="muted">0/{{ report.controls_checked }} matched</span>
+            {% endif %}
+          {% else %}
+            <span class="muted">Not checked</span>
+          {% endif %}
+        </td>
+        <td>
+          {% if group.already_saved %}
+            <span class="muted small">Already saved</span>
+          {% elif group.controls_matched is not none and group.controls_matched > 0 %}
+            <span class="muted small">Draft blocked by legitimate match</span>
+          {% else %}
+          <form method="post" action="/analyze/headers/draft">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="token" value="{{ group.token }}">
+            <button class="btn small-btn" type="submit">Save disabled draft</button>
+          </form>
+          {% endif %}
+          <span class="muted small">No auto-activation</span>
+        </td>
+      </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No stable, repeatable campaign fragment found in these headers.
+    That does not mean there is no spam campaign; the sampled headers may lack
+    distinctive shared metadata.</p>
+  {% endif %}
+</div>
+<div class="info">
+  <strong>Next step:</strong> review matched messages and legitimate controls,
+  then save any promising signature as a disabled draft. A separate read-only
+  Junk preview and root approval are still required before filtering can use it.
+  Existing rules and the original 22 signatures have not changed.
+</div>
+{% endif %}
+{% endblock %}

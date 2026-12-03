@@ -48,9 +48,19 @@ def test_rules_page_checkboxes_and_aligned_action_slots(signed_in,app):
     for word in ("Delete selected","Enable selected","Disable selected",
                  "Duplicate selected"):
         assert word in html
-    for slot in ("rule-toggle","rule-edit","rule-duplicate","rule-delete"):
-        assert slot in html
-    assert 'src="/static/rule-select.js"' in html
+    assert 'class="rules-table saved-rules-table"' in html
+    assert 'class="btn small-btn rule-row-edit"' in html
+    assert 'href="/rules/24/edit"' in html
+    assert 'class="rule-duplicate"' not in html
+    assert 'class="rule-toggle"' not in html
+    assert 'class="rule-delete"' not in html
+    assert 'action="/rules/24/duplicate"' not in html
+    assert 'action="/rules/24/toggle"' not in html
+    assert 'class="rule-manage-cell"' in html
+    assert 'src="/static/rule-select.js?v=3"' in html
+    assert 'data-rule-delete="rules-bulk-form"' in html
+    assert 'data-rule-delete-note="rules-bulk-form"' in html
+    assert 'data-deletable="yes"' in html
 
 
 def test_bulk_duplicate_and_delete_are_atomic_on_ineligible_rules(app):
@@ -85,8 +95,16 @@ def test_rules_bulk_route_fails_csrf_invalid_and_protected_deletion(signed_in,ap
         "csrf":csrf+"bad","selected":["24"],"operation":"delete"}).status_code==403
     assert client.post("/rules/bulk",data={
         "csrf":csrf,"selected":["24","24"],"operation":"delete"}).status_code==400
-    assert client.post("/rules/bulk",data={
-        "csrf":csrf,"selected":["24","1"],"operation":"delete"}).status_code==409
+    protected = client.post("/rules/bulk",data={
+        "csrf":csrf,"selected":["24","1"],"operation":"delete"},
+        follow_redirects=False)
+    assert protected.status_code==303
+    assert protected.headers["location"] == "/rules?bulk_error=protected"
+    returned = client.get(protected.headers["location"])
+    assert returned.status_code == 200
+    assert 'class="error"' in returned.text
+    assert "Nothing was deleted" in returned.text
+    assert 'href="/rules/consolidate"' in returned.text
     assert client.post("/rules/bulk",data={
         "csrf":csrf,"selected":["24"],"operation":"rm -rf /"}).status_code==400
     with app.state.store.db() as con:
@@ -101,6 +119,71 @@ def test_rules_bulk_route_fails_csrf_invalid_and_protected_deletion(signed_in,ap
         follow_redirects=False).status_code==303
     with app.state.store.db() as con:
         assert con.execute("SELECT COUNT(*) FROM rules WHERE id=1").fetchone()[0]==1
+
+
+def test_active_custom_delete_queues_root_and_no_ui_direct_mutation(
+        signed_in, app, monkeypatch):
+    """Select active #39 then click Delete: queue root-owned approval retirement."""
+    import importlib
+    from filter_vision import rule_activation
+    web = importlib.import_module("filter_vision.app")
+    client, csrf = signed_in
+    with app.state.store.db() as con:
+        for rid in (38, 39):
+            con.execute(
+                "INSERT INTO rules(id,label,kind,field,pattern,created_at)"
+                " VALUES(?, 'Synthetic', 'sender_domain', 'From',"
+                " 'same.example.invalid', 1)", (rid,))
+        source = dict(con.execute("SELECT * FROM rules WHERE id=39").fetchone())
+    active = [{"id": 39, "sha256": source_digest(source), "accounts": [1, 2]}]
+    monkeypatch.setattr(web, "read_approvals", lambda: active)
+    monkeypatch.setattr(rule_activation, "read_approvals", lambda: active)
+    monkeypatch.setattr(web, "read_managed", lambda: {"legacy": [], "custom": []})
+    monkeypatch.setattr(web, "load_policy", lambda: {"accounts": [1, 2]})
+    last_action = {}
+    monkeypatch.setattr(web, "control_view", lambda *_: {
+        "control_installed": True, "request_pending": False,
+        "last_action": last_action})
+    html = client.get("/rules").text
+    assert 'name="selected" value="38"\n                   data-deletable="yes"' in html
+    assert 'name="selected" value="39"\n                   data-deletable="yes"' in html
+    assert 'data-rule-delete="rules-bulk-form"' in html
+    with app.state.store.db() as con:
+        before = [dict(x) for x in con.execute("SELECT * FROM rules ORDER BY id")]
+    res = client.post("/rules/bulk", data={
+        "csrf": csrf, "selected": ["39"], "operation": "delete"},
+        follow_redirects=False)
+    assert res.status_code == 303
+    assert res.headers["location"].startswith("/rules?bulk=")
+    queued = json.loads((app.state.store.directory / "cleaner-control-request").read_text())
+    assert queued["schema"] == 5 and queued["action"] == "rules-delete"
+    assert queued["accounts"] == [1, 2]
+    assert queued["entries"] == [{"id": 39, "sha256": active[0]["sha256"]}]
+    # Queue submission alone must not claim deletion or touch SQLite.
+    html = client.get(res.headers["location"]).text
+    assert "Bulk delete verified" not in html
+    with app.state.store.db() as con:
+        assert [dict(x) for x in con.execute("SELECT * FROM rules ORDER BY id")] == before
+    (app.state.store.directory / "cleaner-control-request").unlink()
+    last_action.update({"batch_id": queued["batch_id"],
+                        "action": "rules-delete", "state": "success"})
+    # Even a forged "success" from root cannot claim deletion if SQLite
+    # and approvals still contain #39.
+    unconfirmed = client.get(res.headers["location"])
+    assert "could not be confirmed" in unconfirmed.text
+    monkeypatch.setattr(web, "read_approvals", lambda: [])
+    with app.state.store.db() as con:
+        con.execute("DELETE FROM rules WHERE id=39")
+    verified = client.get(res.headers["location"])
+    assert "Bulk delete verified for 1 selected rule(s)." in verified.text
+    # A completely inactive custom draft still deletes directly.
+    draft = client.post("/rules/bulk", data={
+        "csrf": csrf, "selected": ["38"], "operation": "delete"},
+        follow_redirects=False)
+    assert draft.status_code == 303
+    with app.state.store.db() as con:
+        assert con.execute("SELECT COUNT(*) FROM rules").fetchone()[0] == 0
+
 
 
 def test_rules_bulk_root_queue_and_confirmation(signed_in,app,monkeypatch):
@@ -230,10 +313,15 @@ const control=(name)=>({
   fire(n){this.callbacks[n]?.()}
 });
 const master=control('select_all');
-const boxes=Array.from({length:3},()=>control('selected'));
+const boxes=Array.from({length:3},(_,i)=>({
+  ...control('selected'),
+  dataset:{deletable:i===1?'no':'yes'}
+}));
 const form={id:'rules-bulk-form',elements:[master,...boxes],callbacks:{},
   addEventListener(n,fn){this.callbacks[n]=fn}};
 const status={textContent:''};
+const deleteButton={disabled:false};
+const deleteNote={textContent:''};
 const document={
   addEventListener(n,fn){assert.strictEqual(n,'DOMContentLoaded');fn();},
   querySelectorAll(s){
@@ -242,23 +330,32 @@ const document={
     throw Error(s);
   },
   querySelector(s){
-    assert.strictEqual(s,'[data-rule-count="rules-bulk-form"]');
-    return status;
+    if(s==='[data-rule-count="rules-bulk-form"]')return status;
+    if(s==='[data-rule-delete="rules-bulk-form"]')return deleteButton;
+    if(s==='[data-rule-delete-note="rules-bulk-form"]')return deleteNote;
+    throw Error(s);
   }
 };
 vm.runInNewContext(process.argv[1],{document});
 assert(status.textContent==='0 of 3 rules selected');
+assert(deleteButton.disabled && deleteNote.textContent.includes('Select custom rules'));
+boxes[0].checked=true;boxes[0].fire('change');
+assert(!deleteButton.disabled && deleteNote.textContent.includes('Active approvals'));
+boxes[1].checked=true;boxes[1].fire('change');
+assert(deleteButton.disabled && deleteNote.textContent.includes('original imported'));
+assert(status.textContent==='2 of 3 rules selected');
 master.checked=true;master.fire('change');
 assert(boxes.every(b=>b.checked)&&status.textContent==='3 of 3 rules selected');
+assert(deleteButton.disabled);
 boxes[1].checked=false;boxes[1].fire('change');
-assert(master.indeterminate&&!master.checked);
+assert(master.indeterminate&&!master.checked&&!deleteButton.disabled);
 form.callbacks.submit();
 assert(!master.checked&&boxes.filter(b=>b.checked).length===2);
 boxes[1].checked=true;boxes[1].fire('change');
-assert(master.checked&&!master.indeterminate);
+assert(master.checked&&!master.indeterminate&&deleteButton.disabled);
 master.checked=false;master.fire('change');
-assert(boxes.every(b=>!b.checked));
-console.log('Rules bulk selection PASS');
+assert(boxes.every(b=>!b.checked)&&deleteButton.disabled);
+console.log('Rules bulk selection and protected delete guard PASS');
 """
     result=subprocess.run(["node","-e",code,js],check=True,capture_output=True,text=True)
-    assert "Rules bulk selection PASS" in result.stdout
+    assert "Rules bulk selection and protected delete guard PASS" in result.stdout

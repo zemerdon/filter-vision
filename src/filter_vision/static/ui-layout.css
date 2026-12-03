@@ -1,0 +1,122 @@
+/* Filter Vision-only presentation settings adapted from Media Vision UI.
+ * The unchanged Original/Purple/Purble palettes remain authoritative.
+ * Comfortable defaults preserve existing sizing except saved Rules rows. */
+:root{
+  --fv-cell-y:11px;--fv-page-x:30px;--fv-page-top:33px;
+  --fv-controls-x:15px;--fv-sidebar-y:10px;--fv-form-gap:16px;
+  --fv-control-height:36px;--fv-small-control-height:30px;--fv-font-size:14px
+}
+:root[data-fv-density="compact"]{
+  --fv-cell-y:7px;--fv-page-x:24px;--fv-page-top:26px;
+  --fv-controls-x:12px;--fv-form-gap:12px;
+  --fv-control-height:32px;--fv-small-control-height:29px
+}
+:root[data-fv-density="ultraCompact"]{
+  --fv-cell-y:4px;--fv-page-x:17px;--fv-page-top:19px;
+  --fv-controls-x:9px;--fv-form-gap:8px;
+  --fv-control-height:29px;--fv-small-control-height:28px
+}
+:root[data-fv-font="small"]{--fv-font-size:13px}
+:root[data-fv-font="large"]{--fv-font-size:16px}
+:root[data-fv-sidebar="compact"]{--fv-sidebar-y:7px}
+:root[data-fv-sidebar="ultraCompact"]{--fv-sidebar-y:4px}
+
+/* Density affects spacing only, not root-approved filtering state. */
+body{font-size:var(--fv-font-size)}
+.content{padding-top:var(--fv-page-top);padding-left:var(--fv-page-x);padding-right:var(--fv-page-x)}
+th,td{padding:var(--fv-cell-y) 12px;font-size:calc(var(--fv-font-size) * .857)}
+.btn{min-height:var(--fv-control-height);padding-left:var(--fv-controls-x);padding-right:var(--fv-controls-x)}
+.btn.small-btn{min-height:var(--fv-small-control-height);padding-left:calc(var(--fv-controls-x) * .667);padding-right:calc(var(--fv-controls-x) * .667)}
+nav a{padding-top:var(--fv-sidebar-y);padding-bottom:var(--fv-sidebar-y)}
+.form-col{gap:var(--fv-form-gap)}.form-grid{gap:var(--fv-form-gap)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]),
+select,textarea{padding-left:calc(var(--fv-controls-x) - 4px);padding-right:calc(var(--fv-controls-x) - 4px)}
+:root[data-fv-borders="hidden"] th,
+:root[data-fv-borders="hidden"] td{border-bottom-width:0}
+:root[data-fv-motion="reduced"] *,
+:root[data-fv-motion="reduced"] *::before,
+:root[data-fv-motion="reduced"] *::after{
+  animation-duration:.01ms !important;animation-iteration-count:1 !important;
+  transition-duration:.01ms !important;scroll-behavior:auto !important
+}
+
+/* Desktop: every saved rule has one physical row. Long names and patterns
+ * are available via native title tooltips; no action or status is inferred. */
+@media(min-width:741px){
+  .saved-rules-table{table-layout:fixed;min-width:880px}
+  .saved-rules-table th:nth-child(1){width:7%}
+  .saved-rules-table th:nth-child(2){width:5%}
+  .saved-rules-table th:nth-child(3){width:20%}
+  .saved-rules-table th:nth-child(4){width:10%}
+  .saved-rules-table th:nth-child(5){width:7%}
+  .saved-rules-table th:nth-child(6){width:18%}
+  .saved-rules-table th:nth-child(7){width:13%}
+  .saved-rules-table th:nth-child(8){width:12%}
+  .saved-rules-table th:nth-child(9){width:8%}
+  .saved-rules-table tbody tr{height:auto}
+  .saved-rules-table tbody td{
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:0;
+    vertical-align:middle
+  }
+  .saved-rules-table .value-cell{max-width:0}
+  .saved-rules-table .pill{
+    display:inline-block;vertical-align:middle;max-width:100%;
+    text-overflow:ellipsis;overflow:hidden;white-space:nowrap
+  }
+  .saved-rules-table .rule-manage-cell{text-align:right}
+  .saved-rules-table .rule-row-edit{
+    min-width:54px;min-height:var(--fv-small-control-height);
+    display:inline-flex;align-items:center;justify-content:center
+  }
+  .saved-rules-table .rule-select-cell{width:auto}
+  .saved-rules-table th:first-child .junk-checkbox{gap:4px}
+}
+/* Only the one-rule Edit link remains. Existing bulk operations are
+ * unchanged and remain above the Saved Rules table. */
+.saved-rules-table .rule-row-edit{white-space:nowrap}
+
+/* The vertically stacked account actions also get a little breathing room. */
+.account-actions form+form{margin-top:10px}
+
+/* Display Settings: compact but keyboard accessible controls. */
+.ui-appearance-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.ui-appearance-heading p{max-width:760px}
+.ui-appearance-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:15px}
+.ui-appearance-grid>label{display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted)}
+.ui-appearance-grid select{max-width:100%;width:100%}
+.ui-appearance-toggles{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:11px}
+.ui-appearance-toggles label{display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer}
+.ui-appearance-toggles input{appearance:auto;accent-color:var(--teal2);width:17px;height:17px;margin:0;padding:0;flex:none}
+.ui-spacing-details{margin-top:17px;border-top:1px solid var(--line);padding-top:14px}
+.ui-spacing-details>summary{cursor:pointer;color:var(--teal);font-weight:650;font-size:12px}
+.ui-spacing-details[open]>summary{margin-bottom:12px}
+.ui-spacing-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ui-spacing-control{min-width:0;padding:12px;border:1px solid var(--line);border-radius:6px}
+.ui-spacing-heading,.ui-spacing-inputs{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.ui-spacing-heading{font-size:12px;margin-bottom:9px}
+.ui-spacing-heading output{color:var(--muted);white-space:nowrap;font-size:11px}
+.ui-spacing-inputs input[type=range]{appearance:auto;width:100%;min-height:24px;padding:0;border:0;background:transparent;accent-color:var(--teal2);cursor:pointer}
+.ui-spacing-inputs button{white-space:nowrap;flex:none}
+#fv-ui-feedback{margin-bottom:0}
+@media(max-width:780px){
+  .ui-appearance-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:740px){
+  /* Existing Rules mobile-card layout must stay readable and touch-safe. */
+  .saved-rules-table{min-width:0;table-layout:auto}
+  .saved-rules-table tbody td{
+    max-width:none;overflow:visible;white-space:normal;text-overflow:clip;
+    padding:9px 0
+  }
+  .saved-rules-table .value-cell{max-width:none;overflow-wrap:anywhere}
+  .saved-rules-table .pill{max-width:100%;white-space:normal}
+  .saved-rules-table .rule-manage-cell{justify-content:flex-end}
+  .saved-rules-table .rule-row-edit{min-height:40px;min-width:88px}
+}
+@media(max-width:680px){
+  .content{padding:25px 15px 45px}
+  nav a{padding:7px 9px;min-height:40px;display:flex;align-items:center}
+  .btn{min-height:40px}
+  .btn.small-btn{min-height:38px}
+  .ui-appearance-grid,.ui-spacing-grid{grid-template-columns:minmax(0,1fr)}
+}

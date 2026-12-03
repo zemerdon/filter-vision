@@ -28,17 +28,21 @@ class AnalysisMemory:
             state = self._sessions.get(key)
             if state is None:
                 return {"catalog": [], "samples": [], "catalog_scanned": False,
-                        "batch": None, "rules_batch": None}
+                        "batch": None, "rules_batch": None,
+                        "manual_report": None, "manual_input": {}}
             return {"catalog": list(state["catalog"]), "samples": list(state["samples"]),
                     "catalog_scanned": state["catalog_scanned"],
                      "batch": dict(state["batch"]) if state.get("batch") else None,
-                    "rules_batch": dict(state["rules_batch"]) if state.get("rules_batch") else None}
+                     "rules_batch": dict(state["rules_batch"]) if state.get("rules_batch") else None,
+                    "manual_report": state.get("manual_report"),
+                    "manual_input": dict(state.get("manual_input") or {})}
 
     def write(self, key: str, *, catalog=None, samples=None, catalog_scanned=None):
         with self._lock:
             self._expire()
             existing = self._sessions.get(
-                key, {"catalog": [], "samples": [], "catalog_scanned": False, "batch": None, "rules_batch": None})
+                key, {"catalog": [], "samples": [], "catalog_scanned": False, "batch": None, "rules_batch": None,
+                        "manual_report": None, "manual_input": {}})
             if key not in self._sessions and len(self._sessions) >= MAX_SESSIONS:
                 oldest = min(self._sessions, key=lambda name: self._sessions[name]["at"])
                 del self._sessions[oldest]
@@ -49,7 +53,12 @@ class AnalysisMemory:
                 "catalog_scanned": (bool(catalog_scanned) if catalog_scanned is not None
                                     else existing["catalog_scanned"]),
                 "batch": existing.get("batch"),
-                "rules_batch": existing.get("rules_batch"),
+                 "rules_batch": existing.get("rules_batch"),
+                # New sample sets or mailbox listings invalidate prior comparisons.
+                "manual_report": (None if samples is not None or catalog is not None
+                                  else existing.get("manual_report")),
+                "manual_input": ({} if samples is not None or catalog is not None
+                                 else existing.get("manual_input") or {}),
             }
 
 
@@ -71,3 +80,18 @@ class AnalysisMemory:
                 self.write(key)
             self._sessions[key]["rules_batch"] = dict(batch)
             self._sessions[key]["at"] = time.monotonic()
+
+
+    def set_manual_report(self, key: str, report: dict, inputs: dict) -> None:
+        """Persist bounded manual-comparison results in existing 15-minute RAM.
+
+        Never store raw MIME, OAuth data or a filesystem copy of selected mail.
+        """
+        with self._lock:
+            self._expire()
+            state = self._sessions.get(key)
+            if state is None or not state["samples"]:
+                raise ValueError("Analysis expired")
+            state["manual_report"] = dict(report)
+            state["manual_input"] = dict(inputs)
+            state["at"] = time.monotonic()

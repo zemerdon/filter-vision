@@ -154,7 +154,8 @@ def test_one_click_web_enable_requires_no_checkbox_and_waits_for_real_status(
         lambda store,rule,accounts,vault:calls.append((rule["id"],accounts)) or
         [{"account_id":i,"examined":6,"matched":6} for i in accounts])
     page=client.get("/rules").text
-    assert '>Enable</button>' in page
+    assert 'Enable selected</button>' in page
+    assert 'action="/rules/bulk"' in page
     assert 'name="confirm"' not in page
     assert 'name="account_ids"' not in page
     assert 'Confirm enable' not in page
@@ -533,8 +534,11 @@ def test_one_click_root_owned_controls_and_direct_duplicate_no_confirmation(
         csrf=re.search(r'name="csrf" value="([a-f0-9]{64})"',page).group(1)
         for i in range(1,23):
             assert f'href="/rules/{i}/edit"' in page
-            assert f'action="/rules/{i}/duplicate"' in page
-            assert f'action="/rules/{i}/toggle"' in page
+            assert f'action="/rules/{i}/duplicate"' not in page
+            assert f'action="/rules/{i}/toggle"' not in page
+        assert 'action="/rules/bulk"' in page
+        assert 'Duplicate selected' in page
+        assert 'Disable selected' in page
         assert 'name="confirm"' not in page
         assert "Submit for review" not in page
         copied=client.post("/rules/1/duplicate",data={"csrf":csrf},
@@ -557,6 +561,7 @@ def test_one_click_root_owned_controls_and_direct_duplicate_no_confirmation(
                               path=path,policy_loader=lambda:policy)
         page=client.get("/rules").text
         assert "Disabled" in page and 'value="enable"' in page
+        assert 'Enable selected' in page
         restored=client.post("/rules/1/toggle",data={
             "csrf":csrf,"action":"enable"},follow_redirects=False)
         assert restored.status_code==303

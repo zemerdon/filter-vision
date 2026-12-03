@@ -77,12 +77,14 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 
 | Capability | Available today |
 | --- | --- |
-| **Private WebUI** | Responsive dark console, served over HTTPS |
+| **Private WebUI** | Responsive HTTPS console, Original / Purple / Purble theme selector and density controls |
 | **Microsoft OAuth2** | Browser authorization-code + PKCE for Outlook/Hotmail; encrypted token vault |
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
+| **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
+| **Consolidate Rules** | Review saved exact duplicates and limited overlapping matcher conditions without changing any rules |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
-| **Bulk Rules actions** | Per-rule checkboxes and Select all for Delete, Enable, Disable and Duplicate; root verification and protected-rule limits remain in place |
+| **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
 | **Analyze candidate workflow** | Save drafts without leaving Analyze; hide saved suggestions; select and save or request approval for multiple new rules together |
 | **Collapsible activity and analysis** | Expandable filtering/history, manual evaluation and campaign evidence with clear disclosure indicators |
 | **Legacy-compatible cleaner** | Original 22 signatures retained as a recoverable baseline; protected overrides can edit or disable any imported rule |
@@ -144,6 +146,14 @@ Suggestions are **saved disabled**, never activated automatically. On Rules, a s
 Switch to **Manual evaluation** and choose a field (From address/domain, Subject, Reply-To, Return-Path, a named header, any header or HTML clickable destination) and a comparison (exact, contains, starts with, ends with or literal * wildcard). A pattern such as *hockey.com can show 2/4 matched and the exact matched and missed messages. It is read-only, never enables deletion and does not save a rule. Broad patterns can match legitimate mail.
 
 Selection evidence is kept temporarily in server RAM for at most 15 minutes, not saved as copies of email in SQLite. The live cleaner remains restricted to separately root-approved signatures.
+
+## Header Signature Analysis (v0.2.14)
+
+Open **Analyze Email → Header Signature Analysis** to compare up to **60 recent Junk message headers per approved connected Microsoft account** (120 total) without fetching bodies or marking messages read. The screen groups repeating named-header and legacy-compatible raw-header fragments, shows which sampled messages matched, counts by account, and reports overlaps with root-verified currently active rules. It is a sampled Junk review, **not** a measure of legitimate-mail false-positive precision.
+
+Optionally upload **1–8 legitimate .eml controls** (maximum 2 MiB each / 10 MiB total) to discover whether a proposed matcher also appears in known legitimate messages. Such candidates cannot be saved from this screen. Evidence lasts 15 minutes in browser-bound server memory; repeat IMAP scans are rate-limited. The page can save a selected candidate as an **inactive, unapproved draft only**; enabling requires the separate protected read-only preview and root approval. Never enable a broad signature solely because it matches many suspicious emails.
+
+**Consolidate Rules** on the Rules page is separate: it reads existing rule definitions and identifies exact duplicates or constrained syntactic overlap; it never merges, disables or deletes any rule. **Delete selected** can remove an owner-selected active *custom* rule through the root-controlled approval retirement path; the original imported 22 signatures remain recoverable and cannot be physically deleted.
 
 ## 🔗 Getting started
 

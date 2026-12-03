@@ -191,7 +191,7 @@ def test_schema_migrated_review_is_inert(tmp_path):
         version = con.execute("PRAGMA user_version").fetchone()[0]
         row = con.execute(
             "SELECT COUNT(*) FROM rule_review_requests").fetchone()[0]
-    assert version == SCHEMA_VERSION == 4
+    assert version == SCHEMA_VERSION == 5
     assert row == 0
 
 def test_schema_v3_upgrade_preserves_22_legacy_signatures_and_44_scopes(tmp_path):
@@ -225,7 +225,7 @@ def test_schema_v3_upgrade_preserves_22_legacy_signatures_and_44_scopes(tmp_path
     con.close()
     store = Store(target)
     with store.db() as db:
-        assert db.execute("PRAGMA user_version").fetchone()[0] == 4
+        assert db.execute("PRAGMA user_version").fetchone()[0] == 5
         assert [tuple(x) for x in db.execute(
             "SELECT * FROM rules ORDER BY id")] == old
         assert [tuple(x) for x in db.execute(

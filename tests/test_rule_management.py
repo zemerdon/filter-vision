@@ -41,7 +41,7 @@ def test_edit_draft_form_and_safe_update(signed_in, app):
     page = client.get("/rules")
     assert page.status_code == 200
     assert "Manage" in page.text and "Edit" in page.text
-    assert "Duplicate" in page.text and '>Delete</button>' in page.text
+    assert "Duplicate selected" in page.text and "Delete selected" in page.text
     assert 'name="confirm"' not in page.text
     assert f'href="/rules/{row["id"]}/edit"' in page.text
     editor = client.get(f'/rules/{row["id"]}/edit')
@@ -178,8 +178,11 @@ def test_original_root_rule_copy_is_disabled_and_source_unchanged(signed_in, app
         before = dict(con.execute("SELECT * FROM rules WHERE id=7").fetchone())
     page = client.get("/rules")
     assert f'href="/rules/7/edit"' in page.text
-    assert 'action="/rules/7/duplicate"' in page.text
-    assert 'action="/rules/7/toggle"' in page.text
+    assert 'action="/rules/7/duplicate"' not in page.text
+    assert 'action="/rules/7/toggle"' not in page.text
+    assert 'action="/rules/bulk"' in page.text
+    assert 'Duplicate selected' in page.text
+    assert 'Disable selected' in page.text
     assert 'name="confirm"' not in page.text
     editor = client.get("/rules/7/edit")
     assert editor.status_code == 200 and "Edit rule" in editor.text

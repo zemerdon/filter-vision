@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% block title %}Rules{% endblock %}
-{% block extra_head %}{% if change_waiting %}<meta http-equiv="refresh" content="2">{% endif %}<script src="/static/rule-select.js" defer></script>{% endblock %}
+{% block extra_head %}{% if change_waiting %}<meta http-equiv="refresh" content="2">{% endif %}<script src="/static/rule-select.js?v=3" defer></script>{% endblock %}
 {% block content %}
 <div class="heading">
   <div>
     <p class="eyebrow">FILTER ENGINE</p>
     <h1>Rules</h1>
-    <p class="muted">Edit, duplicate, enable or disable any rule. No confirmation tick boxes.</p>
+    <p class="muted">Edit individual rules, or select rules to enable, disable, duplicate or delete in bulk.</p>
   </div>
   <span class="pill">{{ "LEGACY FILTERING APPROVED" if approved_ids else "DRAFTS ONLY" }}</span>
 </div>
@@ -18,7 +18,7 @@
      role="status">{{ change_result }}</div>
 {% endif %}
 {% if bulk_message %}
-<div class="{{ 'error' if 'failed' in bulk_message or 'not confirmed' in bulk_message else 'info' }}"
+<div class="{{ 'error' if bulk_failed or 'failed' in bulk_message or 'not confirmed' in bulk_message else 'info' }}"
      role="status">{{ bulk_message }}</div>
 {% endif %}
 <div class="info">
@@ -35,22 +35,28 @@
   <div class="rules-bulk-toolbar">
     <div class="rules-bulk-buttons">
       <button class="btn small-btn danger-btn" type="submit" name="operation" value="delete"
-              form="rules-bulk-form">Delete selected</button>
+              form="rules-bulk-form" data-rule-delete="rules-bulk-form"
+              title="Delete selected custom rules, including active ones, through protected root approval">Delete selected</button>
       <button class="btn small-btn" type="submit" name="operation" value="enable"
               form="rules-bulk-form" {% if control.request_pending or activation_error %}disabled{% endif %}>Enable selected</button>
       <button class="btn small-btn" type="submit" name="operation" value="disable"
               form="rules-bulk-form" {% if control.request_pending or activation_error %}disabled{% endif %}>Disable selected</button>
       <button class="btn small-btn" type="submit" name="operation" value="duplicate"
               form="rules-bulk-form">Duplicate selected</button>
+      <a class="btn small-btn rule-consolidate-link" href="/rules/consolidate"
+         title="Read-only analysis of every saved rule. Does not merge or change rules.">Consolidate Rules</a>
     </div>
     <span data-rule-count="rules-bulk-form" class="muted small" role="status" aria-live="polite">
       0 of {{ rules|length }} rules selected
     </span>
   </div>
-  <p class="muted small">Original and active rules cannot be deleted. Bulk actions support up to 64 selected rules. Bulk Delete is all-or-nothing;
-  duplicates are inactive copies. Enable and Disable use protected root-controlled approval.</p>
+  <p class="muted small" id="rules-delete-note" data-rule-delete-note="rules-bulk-form"
+     role="status" aria-live="polite">Delete selected removes chosen custom rules, including active rules, after root-controlled
+     approval revocation. The original 22 imported signatures remain recoverable and cannot be erased.</p>
+  <p class="muted small">Bulk actions support up to 64 selected rules. Bulk Delete is all-or-nothing; the service confirms deletion before reporting success.
+  Duplicates are inactive copies. Enable and Disable use protected root-controlled approval.</p>
   <div class="table-wrap rules-table-wrap">
-    <table class="rules-table">
+    <table class="rules-table saved-rules-table">
       <thead>
         <tr><th><label class="junk-checkbox">
           <input type="checkbox" form="rules-bulk-form" name="select_all" value="yes"
@@ -62,54 +68,25 @@
         <tr class="rule-row">
           <td data-label="Select" class="rule-select-cell"><label class="junk-checkbox">
             <input type="checkbox" form="rules-bulk-form" name="selected" value="{{ r.id }}"
+                   data-deletable="{{ 'yes' if r.id in deletable_ids else 'no' }}"
                    aria-label="Select rule #{{ r.id }}">
           </label></td>
           <td data-label="ID">#{{ r.id }}</td>
-          <td data-label="Name">{{ r.label }}</td>
-          <td data-label="Type">{{ r.kind.replace('_',' ')|title }}</td>
-          <td data-label="Header">{{ r.field }}</td>
-          <td data-label="Value" class="value-cell">{{ r.pattern }}</td>
-          <td data-label="Action">{{ "Junk-only deletion" if r.id in approved_ids or r.id in custom_active else "None" }}</td>
+          <td data-label="Name" title="{{ r.label }}">{{ r.label }}</td>
+          <td data-label="Type" title="{{ r.kind.replace('_',' ')|title }}">{{ r.kind.replace('_',' ')|title }}</td>
+          <td data-label="Header" title="{{ r.field }}">{{ r.field }}</td>
+          <td data-label="Value" class="value-cell" title="{{ r.pattern }}">{{ r.pattern }}</td>
+          <td data-label="Action" title="{{ 'Junk-only deletion' if r.id in approved_ids or r.id in custom_active else 'None' }}">{{ "Junk-only deletion" if r.id in approved_ids or r.id in custom_active else "None" }}</td>
           <td data-label="Status">
             {% if r.id in approved_ids or r.id in custom_active %}
-              <span class="pill">Activated{% if r.id in custom_active %} · {{ custom_active[r.id]|length }} account(s){% endif %}</span>
+              <span class="pill" title="Activated{% if r.id in custom_active %} for {{ custom_active[r.id]|length }} account(s){% endif %}">Activated{% if r.id in custom_active %} · {{ custom_active[r.id]|length }} account(s){% endif %}</span>
             {% else %}
               <span class="pill">Disabled</span>
             {% endif %}
           </td>
-          <td data-label="Manage">
-            <div class="rule-tools">
-              {% if r.id in approved_ids or r.id in custom_active %}
-                <form class="rule-toggle" method="post" action="/rules/{{ r.id }}/toggle">
-                  <input type="hidden" name="csrf" value="{{ csrf }}">
-                  <input type="hidden" name="action" value="disable">
-                  <button class="btn small-btn" type="submit"
-                    {% if control.request_pending or activation_error %}disabled{% endif %}>Disable</button>
-                </form>
-              {% elif r.id in legacy_ids or r.id in editable_ids %}
-                <form class="rule-toggle" method="post" action="/rules/{{ r.id }}/toggle">
-                  <input type="hidden" name="csrf" value="{{ csrf }}">
-                  <input type="hidden" name="action" value="enable">
-                  <button class="btn small-btn" type="submit"
-                    {% if control.request_pending or activation_error %}disabled{% endif %}>Enable</button>
-                </form>
-              {% else %}
-                <span class="rule-toggle rule-tool-placeholder"></span>
-              {% endif %}
-              <a class="btn small-btn rule-edit" href="/rules/{{ r.id }}/edit">Edit</a>
-              <form class="rule-duplicate" method="post" action="/rules/{{ r.id }}/duplicate">
-                <input type="hidden" name="csrf" value="{{ csrf }}">
-                <button class="btn small-btn" type="submit">Duplicate</button>
-              </form>
-              {% if r.id in editable_ids and r.id not in custom_active and r.id not in managed_custom %}
-                <form class="rule-delete" method="post" action="/rules/{{ r.id }}/delete">
-                  <input type="hidden" name="csrf" value="{{ csrf }}">
-                  <button class="btn small-btn danger-btn" type="submit">Delete</button>
-                </form>
-              {% else %}
-                <span class="rule-delete rule-tool-placeholder"></span>
-              {% endif %}
-            </div>
+          <td data-label="Manage" class="rule-manage-cell">
+            <a class="btn small-btn rule-row-edit" href="/rules/{{ r.id }}/edit"
+               aria-label="Edit rule #{{ r.id }}">Edit</a>
           </td>
         </tr>
       {% endfor %}

@@ -10,9 +10,11 @@ def test_disabled_account_draft(signed_in, app):
     }, follow_redirects=False)
     assert response.status_code == 303
     assert "My Hotmail" in client.get("/accounts").text
+    assert response.headers["location"] == "/accounts/1000/oauth"
     with app.state.store.db() as con:
-        row = con.execute("SELECT enabled FROM accounts").fetchone()
-    assert row["enabled"] == 0
+        assert con.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+        row = con.execute("SELECT id,username FROM pending_accounts").fetchone()
+    assert row["id"] == 1000 and row["username"] == "user@example.com"
     assert client.post("/accounts", data={"csrf": csrf, "label": "X",
         "provider": "outlook", "host": "http://evil", "port": 993,
         "username": "user@example.com", "folder": "Junk", "interval": 30}).status_code == 400
@@ -20,8 +22,8 @@ def test_disabled_account_draft(signed_in, app):
 
 def test_stable_updates_queues_fixed_action(signed_in, app, monkeypatch):
     client, csrf = signed_in
-    payload = { "tag_name": "v0.2.12", "html_url":
-               "https://github.com/zemerdon/filter-vision/releases/tag/v0.2.12",
+    payload = { "tag_name": "v0.2.15", "html_url":
+               "https://github.com/zemerdon/filter-vision/releases/tag/v0.2.15",
                 "target_commitish": "stable", "prerelease": False, "draft": False,
                "body": "- Added activity statistics\n- Fixed update version display"}
     def fake_open(*args, **kwargs):
@@ -30,7 +32,7 @@ def test_stable_updates_queues_fixed_action(signed_in, app, monkeypatch):
     assert client.post("/updates/check", data={"csrf": csrf},
                        follow_redirects=False).status_code == 303
     page = client.get("/updates").text
-    assert "v0.2.12" in page
+    assert "v0.2.15" in page
     assert '<button type="submit" class="btn primary">Update</button>' in page
     assert "<summary class=\"btn\">Changelog</summary>" in page
     assert '<details class="updates-changelog">' in page
@@ -87,36 +89,36 @@ def test_updates_running_version_not_stale_after_a_completed_upgrade(
         client, app, monkeypatch):
     import importlib
     web=importlib.import_module("filter_vision.app")
-    assert web.__version__ == "0.2.11"
+    assert web.__version__ == "0.2.14"
     app.state.latest={
-          "tag":"v0.2.12",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.12",
+          "tag":"v0.2.15",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.15",
         "is_newer":True, "notes":["An old cached release"], "error":"",
     }
     monkeypatch.setattr(web,"update_status",lambda: {
         "state":"success", "version":"v0.2.3", "detail":"Earlier success"})
     page=client.get("/updates").text
-    assert "v0.2.11" in page
+    assert "v0.2.14" in page
     assert "Update available" in page
     assert '<button type="submit" class="btn primary">Update</button>' in page
     assert "while it restarts" not in page
     app.state.latest={
-         "tag":"v0.2.12",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.12",
+         "tag":"v0.2.15",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.15",
         "is_newer":True,"notes":["Privacy-friendly scan history"],"error":"",
     }
     monkeypatch.setattr(web,"update_status",lambda: {
-         "state":"success", "version":"v0.2.12", "detail":"Install completed"})
+         "state":"success", "version":"v0.2.15", "detail":"Install completed"})
     page=client.get("/updates").text
-    assert "this WebUI is still running v0.2.11 while it restarts" in page
+    assert "this WebUI is still running v0.2.14 while it restarts" in page
     assert 'http-equiv="refresh"' in page
     assert '<button type="submit" class="btn primary">Update</button>' not in page
 
 
 def test_release_notes_html_is_escaped(client, app, monkeypatch):
     app.state.latest={
-         "tag":"v0.2.12",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.12",
+         "tag":"v0.2.15",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.15",
         "is_newer":True,"notes":["<script>alert('XSS')</script>"],"error":"",
     }
     html=client.get("/updates").text

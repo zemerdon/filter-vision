@@ -461,7 +461,11 @@ def validate_rule(kind: str, field: str, value: str) -> str:
         "raw_header_contains": {"All raw headers"},
         "sender_exact": {"From"}, "sender_domain": {"From"},
         "header_exact": {"X-VMTA-Source", "X-Relaying-Domain"},
-        "header_contains": {"Feedback-ID"}, "subject_exact": {"Subject"},
+        "header_contains": {
+            "Feedback-ID", "X-Campaign-ID", "X-VMTA-Source",
+            "X-Relaying-Domain", "X-Feedback-ID", "List-ID",
+            "Reply-To", "Return-Path",
+        }, "subject_exact": {"Subject"},
     }
     value = value.strip()
     if kind == "custom_raw_header":

@@ -56,9 +56,9 @@ def test_microsoft_oauth_device_flow_and_account_remains_inactive(
                 "verification_uri": "https://www.microsoft.com/link",
                 "expires_in": 900, "interval": 5}
     monkeypatch.setattr(oauth, "_json_post", fake_start)
-    assert client.post("/accounts/1/oauth/start", data={"csrf": csrf},
+    assert client.post("/accounts/1000/oauth/start", data={"csrf": csrf},
                        follow_redirects=False).status_code == 303
-    page = client.get("/accounts/1/oauth").text
+    page = client.get("/accounts/1000/oauth").text
     assert "ABCD-EFGH" not in page  # Device flow is not user-facing.
     assert "Start Microsoft Sign-In" in page
     assert "D" * 40 not in page
@@ -67,12 +67,12 @@ def test_microsoft_oauth_device_flow_and_account_remains_inactive(
     def fake_pending(url, fields, timeout=18):
         return {"_error": "authorization_pending"}
     monkeypatch.setattr(oauth, "_json_post", fake_pending)
-    response = client.post("/accounts/1/oauth/poll", data={"csrf": csrf})
+    response = client.post("/accounts/1000/oauth/poll", data={"csrf": csrf})
     assert response.status_code == 200
     assert "Waiting for Microsoft approval" in response.text
 
     with app.state.oauth_lock:
-        app.state.oauth_flows[1]["last_poll_at"] = 0
+        app.state.oauth_flows[1000]["last_poll_at"] = 0
 
     def fake_authorized(url, fields, timeout=18):
         return {"access_token": "a" * 120, "refresh_token": "r" * 120,
@@ -82,13 +82,17 @@ def test_microsoft_oauth_device_flow_and_account_remains_inactive(
     validated = []
     monkeypatch.setattr(module, "verify_imap_auth",
                         lambda email, token: validated.append(email))
-    assert client.post("/accounts/1/oauth/poll", data={"csrf": csrf},
+    monkeypatch.setattr(module, "probe_junk_folder", lambda *a: {
+        "folder_verified": True, "examined": 0, "matched": 0,
+        "total_junk_uids": 0, "truncated": False})
+    assert client.post("/accounts/1000/oauth/poll", data={"csrf": csrf},
                        follow_redirects=False).status_code == 303
     assert validated == ["sample@hotmail.com"]
-    assert app.state.token_vault.connected(1)
+    assert app.state.token_vault.connected(1000)
     assert "Authorized" in client.get("/accounts").text
     with app.state.store.db() as con:
-        assert con.execute("SELECT enabled FROM accounts WHERE id=1").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM pending_accounts").fetchone()[0] == 1
     assert "a" * 50 not in client.get("/accounts").text
 
 

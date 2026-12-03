@@ -10,7 +10,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DDL = """
 CREATE TABLE IF NOT EXISTS admins (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -114,6 +114,25 @@ CREATE INDEX IF NOT EXISTS idx_rule_review_requests_status
     ON rule_review_requests(status,created_at DESC);
 PRAGMA user_version = 4;
 """
+SCHEMA_V5 = """
+-- Pending connections are NOT in the protected two-account live cleaner.
+-- They do not have rule scopes, live matching or deletion permissions.
+CREATE TABLE IF NOT EXISTS pending_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT CHECK (id >= 1000),
+    label TEXT NOT NULL,
+    provider TEXT NOT NULL CHECK (provider='outlook'),
+    host TEXT NOT NULL CHECK (host='outlook.office365.com'),
+    port INTEGER NOT NULL CHECK (port=993),
+    username TEXT NOT NULL,
+    folder TEXT NOT NULL,
+    interval_minutes INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_accounts_username
+    ON pending_accounts(username COLLATE NOCASE);
+PRAGMA user_version = 5;
+"""
+
 ACTIVITY_LIMITS = (25,50,100,250,500)
 
 
@@ -188,6 +207,9 @@ class Store:
                 ver = 3
             if ver == 3:
                 con.executescript(SCHEMA_V4)
+                ver = 4
+            if ver == 4:
+                con.executescript(SCHEMA_V5)
         os.chmod(self.db_path, 0o600)
 
     def audit(self, event: str, detail: str):

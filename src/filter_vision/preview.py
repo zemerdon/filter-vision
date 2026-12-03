@@ -82,3 +82,47 @@ def scan_junk_preview(email: str, folder: str, signatures: list[dict],
             connection.logout()
         except Exception:
             pass
+
+
+
+def probe_junk_folder(email: str, folder: str, access_token: str, connector=None) -> dict:
+    """Test staged Microsoft folder access; never fetch or mutate messages.
+
+    A pending account has no approved rule scopes. Only XOAUTH2 and a read-only
+    SELECT are permitted, not legacy signature-matching or UID operations.
+    """
+    if (not isinstance(folder, str) or not 1 <= len(folder) <= 120
+            or any(ord(char) < 32 or ord(char) == 127 for char in folder)):
+        raise PreviewError("Invalid pending folder")
+    if connector is None:
+        connection = imaplib.IMAP4_SSL(
+            "outlook.office365.com", 993,
+            ssl_context=ssl.create_default_context(), timeout=20)
+    else:
+        connection = connector()
+    try:
+        auth = ("user=" + email + chr(1) + "auth=Bearer " + access_token +
+                chr(1) + chr(1)).encode()
+        result, _ = connection.authenticate("XOAUTH2", lambda _: auth)
+        if result != "OK":
+            raise PreviewError("Microsoft IMAP authentication rejected")
+        result, counts = connection.select(folder, readonly=True)
+        if result != "OK":
+            raise PreviewError("Microsoft Junk folder could not be opened read-only")
+        try:
+            count = int(counts[0]) if counts else 0
+        except (ValueError, TypeError, IndexError):
+            raise PreviewError("Invalid folder status from Microsoft") from None
+        if count < 0 or count > 1_000_000_000:
+            raise PreviewError("Invalid folder message count")
+        return {
+            "total_junk_uids": count, "examined": 0, "matched": 0,
+            "truncated": False, "folder_verified": True,
+        }
+    except (imaplib.IMAP4.error, OSError, TimeoutError):
+        raise PreviewError("Read-only folder access failed") from None
+    finally:
+        try:
+            connection.logout()
+        except Exception:
+            pass

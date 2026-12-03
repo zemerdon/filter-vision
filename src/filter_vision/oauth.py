@@ -63,12 +63,55 @@ def _config_path() -> Path:
                                "/etc/filter-vision/oauth-clients.json"))
 
 
-def client_settings(email: str) -> dict:
+def _client_record(email: str) -> dict:
+    """Select an explicitly registered user, or one uniform consumer OAuth app.
+
+    The client ID and scopes are public application settings, NOT transferable
+    account credentials. Every account signs in separately with its own PKCE
+    flow and passes independent read-only IMAP authentication.
+    """
+    config = _config_path()
     try:
-        data = json.loads(_config_path().read_bytes())
-        row = data[email]
-    except (OSError, ValueError, KeyError, TypeError):
+        if config.is_symlink():
+            raise OAuthError("Unsafe Microsoft OAuth client configuration")
+        data = json.loads(config.read_bytes())
+        if (isinstance(data, dict)
+                and any(isinstance(row, dict) and row.get("client_secret")
+                        for row in data.values())
+                and config.stat().st_mode & 0o007):
+            raise OAuthError("Microsoft Web client credentials have unsafe permissions")
+    except (OSError, ValueError, TypeError):
         raise OAuthError("Microsoft OAuth client settings unavailable") from None
+    if not isinstance(data, dict) or not data:
+        raise OAuthError("Microsoft OAuth client settings unavailable")
+    if email in data:
+        row = data[email]
+    elif "__default__" in data:
+        # A dedicated future Web app can be configured for NEW accounts
+        # without altering original imported public-client registrations.
+        row = data["__default__"]
+    else:
+        profiles = list(data.values())
+        keys = ("client_id", "permission_url", "token_url", "oauth2_scope",
+                "redirect_uri", "client_secret")
+        if (not all(isinstance(profile, dict) for profile in profiles)
+                or any(tuple(profile.get(k) for k in keys)
+                       != tuple(profiles[0].get(k) for k in keys)
+                       for profile in profiles)
+                or not isinstance(profiles[0].get("permission_url"), str)
+                or not re.fullmatch(
+                    r"https://login\.microsoftonline\.com/(?:common|consumers)/oauth2/v2\.0/authorize",
+                    profiles[0]["permission_url"])):
+            raise OAuthError(
+                "A shared Microsoft OAuth application is not configured for this account")
+        row = profiles[0]
+    if not isinstance(row, dict):
+        raise OAuthError("Invalid Microsoft OAuth client settings")
+    return row
+
+
+def client_settings(email: str) -> dict:
+    row = _client_record(email)
     if not isinstance(row, dict):
         raise OAuthError("Invalid Microsoft OAuth client settings")
     client = str(row.get("client_id", ""))
@@ -90,6 +133,25 @@ def client_settings(email: str) -> dict:
         "token_url": token,
         "scope": scope,
     }
+
+
+def _web_client_secret(email: str, client_id: str, redirect: str) -> str:
+    """Read confidential Web-app credentials only at the token exchange.
+
+    A server-side HTTPS redirect is a *web* platform, not the currently
+    configured native public-client redirect. Never expose the credential to
+    browser HTML, the authorization URL, a stored in-memory flow or audit.
+    """
+    record = _client_record(email)
+    secret = record.get("client_secret")
+    if (record.get("client_id") != client_id
+            or record.get("redirect_uri") != redirect
+            or not isinstance(secret, str)
+            or not 20 <= len(secret) <= 512
+            or not all(33 <= ord(char) <= 126 for char in secret)):
+        raise OAuthError(
+            "An approved confidential Microsoft Web client credential is required")
+    return secret
 
 
 class TokenVault:
@@ -117,7 +179,8 @@ class TokenVault:
     def connected(self, account_id: int) -> bool:
         return self._path(account_id).is_file()
 
-    def save(self, account_id: int, tokens: dict):
+    def save(self, account_id: int, tokens: dict, *,
+             auth_type: str = "public", client_id: str | None = None):
         access = tokens.get("access_token")
         refresh = tokens.get("refresh_token")
         if not isinstance(access, str) or len(access) < 50:
@@ -127,11 +190,21 @@ class TokenVault:
         ttl = int(tokens.get("expires_in", 0))
         if not 30 <= ttl <= 86400:
             raise OAuthError("Unexpected Microsoft token expiry")
+        if auth_type not in ("public", "web"):
+            raise OAuthError("Invalid OAuth client type")
+        if client_id is not None and not re.fullmatch(
+                r"[a-zA-Z0-9-]{20,80}", client_id):
+            raise OAuthError("Invalid OAuth client identifier")
+        if auth_type == "web" and client_id is None:
+            raise OAuthError("Confidential OAuth client identifier required")
         body = {
             "access_token": access,
             "refresh_token": refresh,
             "expires_at": int(time.time()) + ttl,
+            "auth_type": auth_type,
         }
+        if client_id is not None:
+            body["client_id"] = client_id
         target = self._path(account_id)
         tmp = self.directory / (f".{account_id}-{secrets.token_hex(8)}.tmp")
         encrypted = self.crypt.encrypt(json.dumps(body).encode())
@@ -188,29 +261,40 @@ def start_device_auth(email: str) -> dict:
 
 
 def start_browser_auth(email: str) -> dict:
-    """Build an authorization-code + PKCE flow using the registered legacy redirect.
+    """Start registered Authorization Code + S256 PKCE without guessing redirect URI.
 
-    The existing client's redirect points at the user's own localhost, not
-    the Filter Vision LXC. The browser's returned URL must be pasted back
-    through an authenticated (CSRF-guarded) WebUI POST; there is no listener
-    or credential exchange on the localhost redirect.
+    Existing localhost configurations stay on the proven manual-paste flow.
+    A new form_post HTTPS callback is available ONLY if a root-configured
+    registered redirect exactly matches FV_OAUTH_HTTPS_CALLBACK_URL.
     """
     settings = client_settings(email)
-    try:
-        records = json.loads(_config_path().read_bytes())
-        redirect = records[email].get("redirect_uri")
-    except (OSError, ValueError, KeyError, TypeError):
-        raise OAuthError("Microsoft legacy redirect configuration unavailable") from None
+    redirect = _client_record(email).get("redirect_uri")
     if not isinstance(redirect, str) or len(redirect) > 256:
         raise OAuthError("Invalid configured redirect URI")
-    parsed = urllib.parse.urlsplit(redirect)
-    if (parsed.scheme not in ("http", "https")
-            or parsed.hostname not in ("localhost", "127.0.0.1")
-            or parsed.username or parsed.password or parsed.query or parsed.fragment):
-        raise OAuthError("The existing Microsoft redirect is not a local callback")
-    if not redirect.startswith(("http://localhost", "http://127.0.0.1",
-                               "https://localhost", "https://127.0.0.1")):
-        raise OAuthError("Unsupported local redirect URI")
+    try:
+        parsed = urllib.parse.urlsplit(redirect)
+        allowed = os.environ.get("FV_OAUTH_HTTPS_CALLBACK_URL", "")
+        local = (parsed.scheme in ("http", "https")
+                 and parsed.hostname in ("localhost", "127.0.0.1")
+                 and not parsed.username and not parsed.password
+                 and not parsed.query and not parsed.fragment)
+        automatic = bool(
+            allowed and redirect == allowed and parsed.scheme == "https"
+            and parsed.hostname not in ("localhost", "127.0.0.1")
+            and parsed.path == "/oauth/microsoft/callback"
+            and parsed.port in (None, 443)
+            and not parsed.username and not parsed.password
+            and not parsed.query and not parsed.fragment)
+    except ValueError:
+        raise OAuthError("Invalid Microsoft redirect URI") from None
+    if not local and not automatic:
+        raise OAuthError(
+            "The existing Microsoft redirect is not a local callback or an approved HTTPS callback")
+    if automatic:
+        # Microsoft treats server-side Web redirects as confidential clients.
+        # Public localhost clients do not have web credentials: do not start
+        # an OAuth flow that cannot redeem or refresh its authorization code.
+        _web_client_secret(email, settings["client_id"], redirect)
     verifier = secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(
         hashlib.sha256(verifier.encode("ascii")).digest()
@@ -220,7 +304,7 @@ def start_browser_auth(email: str) -> dict:
         "client_id": settings["client_id"],
         "response_type": "code",
         "redirect_uri": redirect,
-        "response_mode": "query",
+        "response_mode": "form_post" if automatic else "query",
         "scope": settings["scope"],
         "state": state,
         "code_challenge": challenge,
@@ -238,6 +322,8 @@ def start_browser_auth(email: str) -> dict:
         "state": state,
         "verifier": verifier,
         "expires_at": int(time.time()) + 600,
+        "automatic": automatic,
+        "oauth_address": email if automatic else None,
     }
 
 
@@ -274,13 +360,20 @@ def redeem_browser_auth(flow: dict, callback_url: str) -> dict:
     code = query.get("code", [""])[0]
     if not 20 <= len(code) <= 4096:
         raise OAuthError("Microsoft did not return a valid authorization code")
-    response = _json_post(flow["token_url"], {
+    parameters = {
         "grant_type": "authorization_code",
         "client_id": flow["client_id"],
         "code": code,
         "redirect_uri": flow["redirect_uri"],
         "code_verifier": flow["verifier"],
-    })
+    }
+    if flow.get("automatic"):
+        address = flow.get("oauth_address")
+        if not isinstance(address, str):
+            raise OAuthError("OAuth Web registration lost; start again")
+        parameters["client_secret"] = _web_client_secret(
+            address, flow["client_id"], flow["redirect_uri"])
+    response = _json_post(flow["token_url"], parameters)
     if "_error" in response:
         raise OAuthError("Microsoft could not redeem the browser authorization: "
                          + response["_error"])
@@ -328,17 +421,29 @@ def access_token_for(account_id: int, email: str, vault: TokenVault) -> str:
         if current.get("expires_at", 0) > int(time.time()) + 180:
             return current["access_token"]
         settings = client_settings(email)
-        response = _json_post(settings["token_url"], {
+        if (current.get("client_id")
+                and current["client_id"] != settings["client_id"]):
+            raise OAuthError("Microsoft OAuth client changed; reauthorize this account")
+        parameters = {
             "grant_type": "refresh_token",
             "client_id": settings["client_id"],
             "refresh_token": current["refresh_token"],
             "scope": settings["scope"],
-        })
+        }
+        auth_type = current.get("auth_type", "public")
+        if auth_type == "web":
+            record = _client_record(email)
+            parameters["client_secret"] = _web_client_secret(
+                email, settings["client_id"], record.get("redirect_uri", ""))
+        elif auth_type != "public":
+            raise OAuthError("Unsupported OAuth token mode")
+        response = _json_post(settings["token_url"], parameters)
         if "_error" in response:
             raise OAuthError("Microsoft refresh failed; reauthorize this account")
         if "refresh_token" not in response:
             response["refresh_token"] = current["refresh_token"]
-        vault.save(account_id, response)
+        vault.save(account_id, response, auth_type=auth_type,
+                   client_id=settings["client_id"])
         return response["access_token"]
 
 
