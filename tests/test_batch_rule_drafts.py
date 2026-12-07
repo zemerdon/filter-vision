@@ -45,29 +45,32 @@ def test_select_all_adds_one_plan_at_once_and_hides_saved_across_views(signed_in
     assert 'Save selected drafts' in response.text
     assert 'name="select_all" value="yes"' in response.text
     plan = plan_for(app, csrf, "sender_domain")
-    assert len(plan["items"]) == 2
+    assert len(plan["items"]) == 3
+    assert {x["kind"] for x in plan["items"]} == {
+        "sender_domain", "sender_domain_family"}
     result = client.post("/analyze/drafts", data={
         "csrf": csrf, "plan": "sender_domain", "select_all": "yes",
     }, follow_redirects=False)
-    assert result.status_code == 303 and result.headers["location"] == "/analyze?saved=2"
+    assert result.status_code == 303 and result.headers["location"] == "/analyze?saved=3"
     stored = rules(app)
-    assert len(stored) == 2 and {r["kind"] for r in stored} == {"sender_domain"}
+    assert len(stored) == 3 and {r["kind"] for r in stored} == {
+        "sender_domain", "sender_domain_family"}
     assert all(r["enabled"] == 0 and r["action"] == "draft" for r in stored)
     with app.state.store.db() as con:
         assert con.execute("SELECT COUNT(*) FROM rule_scopes").fetchone()[0] == 0
         audit = con.execute(
             "SELECT detail FROM audit_events WHERE event='rule_drafts_saved' "
             "ORDER BY id DESC LIMIT 1").fetchone()[0]
-        assert audit == "added=2 requested=2"
+        assert audit == "added=3 requested=3"
         assert "alpha.example" not in audit
     after = client.get("/analyze")
     assert "2/3 covered by new candidates" not in after.text
-    assert "Exact sender-domain combination" not in after.text
+    assert "Sender-domain options (exact and whole domain)" not in after.text
     assert "Exact sender-address combination" in after.text
     assert "sender_domain" not in after.text  # saved shared suggestion removed too
     assert "Select all" in after.text
-    assert client.get("/analyze?saved=2").status_code == 200
-    assert "2 new disabled drafts saved." in client.get("/analyze?saved=2").text
+    assert client.get("/analyze?saved=3").status_code == 200
+    assert "3 new disabled drafts saved." in client.get("/analyze?saved=3").text
 
 
 def test_manual_selection_then_select_all_skips_existing_case_insensitive(signed_in, app):
@@ -294,7 +297,7 @@ def test_bulk_enable_previews_every_rule_then_queues_only_root_action(signed_in,
     assert "Save selected drafts" in page.text
     from filter_vision import control
     plan = plan_for(app, csrf, "sender_domain")
-    assert len(plan["items"]) == 2
+    assert len(plan["items"]) == 3
     events = []
     fake_policy = {"accounts": [1, 2]}
     monkeypatch.setattr(web, "load_policy", lambda: fake_policy)
@@ -305,8 +308,8 @@ def test_bulk_enable_previews_every_rule_then_queues_only_root_action(signed_in,
     })
     monkeypatch.setattr(web, "preview_rules", lambda store, rules, accounts, vault:
         events.append(("preview",tuple(rule["kind"] for rule in rules),tuple(accounts))) or
-        [{"account_id":1, "examined":0, "matched_by_rule":[0,0]},
-         {"account_id":2, "examined":0, "matched_by_rule":[0,0]}])
+        [{"account_id":1, "examined":0, "matched_by_rule":[0,0,0]},
+         {"account_id":2, "examined":0, "matched_by_rule":[0,0,0]}])
     queued = {}
     def enqueue(path, entries, accounts, batch_id):
         queued.update({"entries": entries, "accounts": accounts, "batch_id": batch_id})
@@ -317,9 +320,9 @@ def test_bulk_enable_previews_every_rule_then_queues_only_root_action(signed_in,
         "csrf": csrf, "plan": "sender_domain", "select_all": "yes",
         "intent": "enable"}, follow_redirects=False)
     assert result.status_code == 303 and result.headers["location"] == "/analyze"
-    assert events == [("preview",("sender_domain","sender_domain"),(1,2)),
-                      ("queued",2)]
-    assert queued["accounts"] == [1,2] and len(queued["entries"]) == 2
+    assert events == [("preview",("sender_domain_family","sender_domain","sender_domain"),(1,2)),
+                      ("queued",3)]
+    assert queued["accounts"] == [1,2] and len(queued["entries"]) == 3
     assert len(queued["batch_id"]) == 24
     assert all(r["enabled"] == 0 and r["action"] == "draft" for r in rules(app))
     with app.state.store.db() as con:
@@ -335,7 +338,7 @@ def test_bulk_enable_previews_every_rule_then_queues_only_root_action(signed_in,
     monkeypatch.setattr(web,"read_approvals", lambda: [
         {**entry, "accounts": [1,2]} for entry in queued["entries"]])
     confirmed = client.get("/analyze").text
-    assert "2 rules enabled on 2 account(s)" in confirmed
+    assert "3 rules enabled on 2 account(s)" in confirmed
 
 
 def test_bulk_enable_missing_root_control_or_preview_failure_fails_closed(
@@ -398,7 +401,7 @@ def test_queued_batch_with_helper_failure_never_claims_enabled(signed_in,app,mon
     result=client.post("/analyze/drafts",data={
         "csrf":csrf,"plan":"sender_domain","select_all":"yes","intent":"enable"})
     assert result.status_code==409
-    assert len(rules(app))==2  # Safe inert drafts, no root approval
+    assert len(rules(app))==3  # Safe inert drafts, no root approval
     assert all(x["enabled"]==0 for x in rules(app))
 
 

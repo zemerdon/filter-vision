@@ -31,6 +31,8 @@ MAX_COLLECTED_HEADERS = 8 * 1024 * 1024
 MAX_GROUPS = 24
 MAX_CANDIDATES_EXAMINED = 400
 MAX_SAMPLES_SHOWN = 12
+MAX_CO_MATCHED_PAIRS = 32
+MAX_RULES_PER_SAMPLE_FOR_PAIRS = 64
 MAX_CONTROL_FILES = 8
 MAX_CONTROL_BYTES = 10 * 1024 * 1024
 TTL_SECONDS = 15 * 60
@@ -272,6 +274,36 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
                 already.append(hit)
         except (MatchError, ValueError, TypeError, KeyError):
             verified, active, already = False, {}, []
+    # Actual *sample* co-matches of currently root-approved rules, not
+    # inferred equivalence from comparing rule strings. Header-only evidence
+    # cannot evaluate click_destination; unknown/inconsistent root policy
+    # means no co-match claims. This is a short-lived aggregate, not an archive.
+    pairs: dict[tuple[int, int], list[int]] = defaultdict(list)
+    pairs_truncated = False
+    if verified:
+        for idx, hits in enumerate(already):
+            if len(hits) > MAX_RULES_PER_SAMPLE_FOR_PAIRS:
+                pairs_truncated = True
+                continue
+            sorted_ids = sorted(hits)
+            for pos, left in enumerate(sorted_ids):
+                for right in sorted_ids[pos + 1:]:
+                    pairs[(left, right)].append(idx)
+    ranked = sorted(pairs.items(),
+                    key=lambda item: (-len(item[1]), item[0]))
+    if len(ranked) > MAX_CO_MATCHED_PAIRS:
+        pairs_truncated = True
+    co_matched = [
+        {"rule_ids": [left, right], "count": len(indices),
+         "accounts": [
+             {"account_id": aid,
+              "count": sum(samples[i]["account_id"] == aid for i in indices)}
+             for aid in accounts
+             if any(samples[i]["account_id"] == aid for i in indices)
+         ]}
+        for (left, right), indices in ranked[:MAX_CO_MATCHED_PAIRS]
+        if len(indices) >= 2
+    ]
     groups = []
     for field, token, indices, raw in options[:MAX_CANDIDATES_EXAMINED]:
         if len(groups) >= MAX_GROUPS:
@@ -327,6 +359,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
     # only compact descriptions are added to a short-lived report.
     return {
         "total": len(samples), "scans": stats, "policy_verified": verified,
+        "co_matched_rules": co_matched, "co_matches_truncated": pairs_truncated,
         "groups": groups, "controls_checked": 0,
         "samples": [
             {"account_label": s["account_label"],

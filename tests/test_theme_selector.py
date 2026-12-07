@@ -1,4 +1,4 @@
-"""Original and subtle-purple browser themes are visual-only and CSP-safe."""
+"""Original, Amethyst (legacy purple key), and Purble are visual-only and CSP-safe."""
 from __future__ import annotations
 
 import hashlib
@@ -10,17 +10,18 @@ ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / "src/filter_vision/static"
 
 
-def test_theme_dropdown_on_all_pages_and_original_is_default(client):
+def test_theme_dropdown_on_all_pages_and_purble_is_default(client):
     for url in ("/", "/accounts", "/analyze", "/rules", "/activity",
                 "/updates", "/settings"):
         result = client.get(url)
         assert result.status_code == 200, url
         assert 'id="fv-theme-select"' in result.text
-        assert '<option value="original" selected>Original</option>' in result.text
-        assert '<option value="purple">Purple</option>' in result.text
-        assert '<option value="purble">Purble</option>' in result.text
+        assert '<html lang="en" data-theme="purble">' in result.text
+        assert '<option value="original">Original</option>' in result.text
+        assert '<option value="purple">Amethyst</option>' in result.text
+        assert '<option value="purble" selected>Purble</option>' in result.text
         assert 'href="/static/theme.css?v=2"' in result.text
-        assert 'src="/static/theme-select.js?v=2" defer' in result.text
+        assert 'src="/static/theme-select.js?v=3" defer' in result.text
         assert 'data-theme="purple"' not in result.text
         assert result.text.index('class="topbar-version"') < result.text.index(
             'id="fv-theme-select"')
@@ -118,7 +119,8 @@ function simulate(initial, throwOnStorage = false) {
   return {picker, attributes, handlers, storage};
 }
 const first = simulate(null);
-assert.equal(first.attributes["data-theme"], "original");
+assert.equal(first.attributes["data-theme"], "purble");
+assert.equal(first.picker.value, "purble");
 first.picker.value = "purple";
 first.handlers.change();
 assert.equal(first.attributes["data-theme"], "purple");
@@ -138,14 +140,20 @@ assert.equal(restoredPurble.picker.value, "purble");
 assert.equal(restoredPurble.attributes["data-theme"], "purble");
 const restored = simulate("purple");
 assert.equal(restored.picker.value, "purple");
+const explicitlyOriginal = simulate("original");
+assert.equal(explicitlyOriginal.attributes["data-theme"], "original");
+assert.equal(explicitlyOriginal.picker.value, "original");
 restored.picker.value = "original";
 restored.handlers.change();
 assert.equal(restored.attributes["data-theme"], "original");
 assert.equal(restored.storage.value, "original");
 const invalid = simulate("arbitrary-code");
-assert.equal(invalid.attributes["data-theme"], "original");
+assert.equal(invalid.attributes["data-theme"], "purble");
+assert.equal(invalid.picker.value, "purble");
+const empty = simulate("");
+assert.equal(empty.attributes["data-theme"], "purble");
 const blocked = simulate("purple", true);
-assert.equal(blocked.picker.value, "original");
+assert.equal(blocked.picker.value, "purble");
 blocked.picker.value = "purple";
 blocked.handlers.change();
 assert.equal(blocked.attributes["data-theme"], "purple");

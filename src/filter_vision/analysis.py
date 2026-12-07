@@ -17,6 +17,7 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from .manual_eval import normalized_headers
 from .legacy_fingerprints import raw_evidence, fingerprint_candidates
+from .domain_family import parent_domain, in_domain_family
 
 MAX_FILES = 20
 MAX_FILE_BYTES = 2 * 1024 * 1024
@@ -418,35 +419,78 @@ def coverage_options(samples: list[dict], excluded: set[tuple[str, str, str]] | 
     optimized = compact_header_plan(samples, suggestions(samples))
     if optimized:
         options.append(optimized)
-    for kind, name, warning in (
-        ("sender_domain", "Exact sender-domain combination",
-         "Covers every sender on each listed exact domain, including potentially "
-         "legitimate mail. Review scope and benign examples before approval."),
-        ("sender_exact", "Exact sender-address combination",
-         "Narrower than entire domains, but rotating addresses may evade the "
-         "conditions. These are inactive drafts, not active filters."),
-    ):
-        groups: dict[str, set[int]] = defaultdict(set)
-        for i, sample in enumerate(samples):
-            sender = sample.get("sender", "").lower()
-            value = sender.rsplit("@", 1)[-1] if kind == "sender_domain" and "@" in sender else sender
-            try:
-                validate_rule(kind, "From", value)
-            except ValueError:
-                continue
-            groups[value].add(i)
-        if not groups:
+    # ONE sender-domain panel offers distinct exact-host and whole-organization
+    # rules. A parent-family matcher also covers the apex AND every proper
+    # dot-delimited child; exact-host matching remains unchanged.
+    exact: dict[str, set[int]] = defaultdict(set)
+    parents: dict[str, set[int]] = defaultdict(set)
+    for i, sample in enumerate(samples):
+        sender = sample.get("sender", "").lower()
+        if "@" not in sender:
             continue
-        items = [{
-            "kind": kind, "field": "From", "value": value,
-            "count": len(indices), "sample_ids": sorted(indices),
-        } for value, indices in sorted(groups.items(),
-                                        key=lambda pair: (-len(pair[1]), pair[0]))]
-        matched = set().union(*groups.values())
+        domain = sender.rsplit("@", 1)[-1]
+        try:
+            validate_rule("sender_domain", "From", domain)
+        except ValueError:
+            continue
+        exact[domain].add(i)
+        root = parent_domain(domain)
+        if root:
+            parents[root].add(i)
+    domain_items = [
+        {"kind": "sender_domain", "field": "From", "value": domain,
+         "count": len(indices), "sample_ids": sorted(indices)}
+        for domain, indices in exact.items()
+    ]
+    domain_items += [
+        {"kind": "sender_domain_family", "field": "From", "value": root,
+         "count": len(indices), "sample_ids": sorted(indices)}
+        for root, indices in parents.items()
+        if all(in_domain_family(
+            samples[i]["sender"].rsplit("@", 1)[-1].lower(), root)
+            for i in indices)
+    ]
+    domain_items.sort(key=lambda item: (
+        -item["count"], item["kind"] != "sender_domain", item["value"]))
+    if domain_items:
+        covered = set().union(*(set(item["sample_ids"]) for item in domain_items))
         options.append({
-            "name": name, "kind": kind, "items": items,
+            "name": "Sender-domain options (exact and whole domain)",
+            "kind": "sender_domain", "items": domain_items,
+            "total": total, "count": len(covered), "missed": total - len(covered),
+            "warning": (
+                "Exact host matches that sender domain only. Whole-domain rules "
+                "cover the registered parent AND every subdomain, including "
+                "senders NOT present in these Junk examples. They can delete "
+                "legitimate messages if separately approved. This section "
+                "offers reviewable alternatives, never auto-approval. "
+                "A whole-domain rule already includes its exact subdomain "
+                "alternatives; usually select one scope, not both."),
+            "sample_ids": sorted(covered),
+        })
+    # Exact sender-address candidates remain a separate, narrower strategy.
+    addresses: dict[str, set[int]] = defaultdict(set)
+    for i, sample in enumerate(samples):
+        sender = sample.get("sender", "").lower()
+        try:
+            validate_rule("sender_exact", "From", sender)
+        except ValueError:
+            continue
+        addresses[sender].add(i)
+    if addresses:
+        items = [{
+            "kind": "sender_exact", "field": "From", "value": sender,
+            "count": len(indices), "sample_ids": sorted(indices),
+        } for sender, indices in sorted(addresses.items(),
+                                        key=lambda pair: (-len(pair[1]), pair[0]))]
+        matched = set().union(*addresses.values())
+        options.append({
+            "name": "Exact sender-address combination",
+            "kind": "sender_exact", "items": items,
             "total": total, "count": len(matched), "missed": total - len(matched),
-            "warning": warning, "sample_ids": sorted(matched),
+            "warning": "Narrower than entire domains, but rotating addresses may "
+                       "evade the conditions. These are inactive drafts, not active filters.",
+            "sample_ids": sorted(matched),
         })
     if excluded:
         return [remaining for plan in options
@@ -460,6 +504,7 @@ def validate_rule(kind: str, field: str, value: str) -> str:
     allowed = {
         "raw_header_contains": {"All raw headers"},
         "sender_exact": {"From"}, "sender_domain": {"From"},
+        "sender_domain_family": {"From"},
         "header_exact": {"X-VMTA-Source", "X-Relaying-Domain"},
         "header_contains": {
             "Feedback-ID", "X-Campaign-ID", "X-VMTA-Source",
@@ -490,6 +535,8 @@ def validate_rule(kind: str, field: str, value: str) -> str:
         raise ValueError("Invalid sender address")
     if kind == "sender_domain" and not re.fullmatch(r"[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+", value):
         raise ValueError("Invalid domain")
+    if kind == "sender_domain_family" and parent_domain(value) != value:
+        raise ValueError("Parent domain is not a supported registered-domain boundary")
     if kind == "header_contains" and len(value) < 8:
         raise ValueError("Campaign marker too short")
     if kind == "raw_header_contains":

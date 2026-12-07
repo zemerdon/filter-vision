@@ -14,6 +14,7 @@ from .analysis import validate_rule
 RULE_DEFINITIONS = (
     ("sender_exact", "From", "Exact sender email"),
     ("sender_domain", "From", "Sender domain"),
+    ("sender_domain_family", "From", "Whole registered domain + all subdomains"),
     ("header_exact", "X-VMTA-Source", "Exact X-VMTA-Source header"),
     ("header_exact", "X-Relaying-Domain", "Exact X-Relaying-Domain header"),
     ("header_contains", "Feedback-ID", "Feedback-ID campaign marker"),

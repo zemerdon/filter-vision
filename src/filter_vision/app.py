@@ -32,6 +32,8 @@ from .analysis import (MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
                        inspect_eml, suggestions, coverage_options, validate_rule,
                        candidate_signature, candidate_token)
 from .rule_consolidation import read_only_report, ConsolidationError
+from .historical_evidence import historical_report
+from .message_archive import ArchiveError, stats as archive_stats
 from .header_discovery import (
     scan_headers, analyze_samples, DiscoveryMemory, DiscoveryError,
     benign_header_bytes, MAX_CONTROL_FILES, MAX_CONTROL_BYTES,
@@ -807,24 +809,31 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         return header_discovery_page(request, sess)
 
     @app.post("/analyze/headers/discover", response_class=HTMLResponse)
-    def discover_header_signatures(request: Request, csrf: str = Form("")):
+    def discover_header_signatures(request: Request, csrf: str = Form(""),
+                                   return_to: str = Form("")):
         sess, denial = guard(request)
         if denial:
             return denial
         if not valid_csrf(sess, csrf):
             return invalid_csrf()
+        # Fixed destination only; never accept a caller-provided URL.
+        from_consolidation = return_to == "consolidate"
+        def scan_error(message: str, code: str, status: int):
+            if from_consolidation:
+                return RedirectResponse(
+                    "/rules/consolidate?evidence_error=" + code, status_code=303)
+            return header_discovery_page(request, sess, error=message, status=status)
         accounts = [
             acc for acc in connected_junk_accounts() if acc["id"] in (1, 2)]
         if not accounts:
-            return header_discovery_page(
-                request, sess,
-                error="No approved Microsoft Junk account is connected", status=409)
+            return scan_error(
+                "No approved Microsoft Junk account is connected",
+                "accounts", 409)
         if not app.state.header_discovery.begin_scan():
-            return header_discovery_page(
-                request, sess,
-                error="Another header scan is running or the 60-second scan "
-                      "cooldown is active. Review the existing report before retrying.",
-                status=429)
+            return scan_error(
+                "Another header scan is running or the 60-second scan "
+                "cooldown is active. Review the existing report before retrying.",
+                "cooldown", 429)
         samples, stats = [], []
         try:
             try:
@@ -838,11 +847,10 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     raise DiscoveryError("No readable Junk headers in the selected window")
                 report = analyze_samples(samples, store, stats)
             except (DiscoveryError, OAuthError, BrowseError, ValueError, OSError):
-                return header_discovery_page(
-                    request, sess,
-                    error="Read-only header discovery failed or Junk had no readable "
-                          "headers. Check the Microsoft connections and try again.",
-                    status=409)
+                return scan_error(
+                    "Read-only header discovery failed or Junk had no readable "
+                    "headers. Check the Microsoft connections and try again.",
+                    "scan", 409)
         finally:
             app.state.header_discovery.finish_scan()
         # This cache contains only derived grouping and bounded sender/subject
@@ -851,7 +859,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         store.audit("header_discovery_reviewed",
                     f"accounts={len(stats)} samples={len(samples)} "
                     f"groups={len(report['groups'])}")
-        return RedirectResponse("/analyze/headers", status_code=303)
+        return RedirectResponse(
+            "/rules/consolidate" if from_consolidation else "/analyze/headers",
+            status_code=303)
 
     @app.post("/analyze/headers/controls", response_class=HTMLResponse)
     async def header_control_upload(
@@ -1369,8 +1379,35 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             return HTMLResponse(
                 "The saved rule set is too large or inconsistent for a complete "
                 "read-only review. Nothing was modified.", status_code=409)
+        # Read-only Activity metadata: encrypted action previews do NOT
+        # include original campaign headers; they cannot be backfilled.
+        with store.db() as con:
+            stored_action_counts = {
+                str(row["state"]): int(row["total"])
+                for row in con.execute(
+                    "SELECT state, COUNT(*) AS total "
+                    "FROM message_actions GROUP BY state")
+            }
+        try:
+            historical = historical_report(store)
+            archive_issue = ""
+        except (ArchiveError, ValueError, TypeError, OSError):
+            historical = None
+            archive_issue = "Encrypted archive cannot be safely read. " \
+                            "No historical rule evidence is being inferred."
+        evidence_error = {
+            "accounts": "No approved connected Microsoft Junk account is available.",
+            "cooldown": "Another header scan is in progress, or the 60-second "
+                        "cooldown is active. Review the previous evidence first.",
+            "scan": "The read-only Junk header scan could not complete. "
+                    "Check both connected accounts and retry.",
+        }.get(request.query_params.get("evidence_error", ""))
         return render(request, "rule_consolidation.html", active="rules",
-                      sess=sess, report=report)
+                      sess=sess, report=report,
+                      evidence=app.state.header_discovery.get(sess["csrf"]),
+                      historical=historical, archive_issue=archive_issue,
+                      stored_action_counts=stored_action_counts,
+                      evidence_error=evidence_error)
 
     @app.post("/rules/bulk", response_class=HTMLResponse)
     def rules_bulk_action(request: Request, csrf: str = Form(""),

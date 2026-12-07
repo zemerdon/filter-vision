@@ -10,6 +10,7 @@ from collections import defaultdict
 import re
 
 from .legacy_fingerprints import _field_is_eligible, _meaningful, _tokens
+from .domain_family import in_domain_family
 from .live import LiveSafetyError, _active_rules, load_policy
 from .managed_rules import ManagedError, effective, read_managed
 from .rule_activation import ActivationError, read_approvals, source_digest
@@ -58,13 +59,22 @@ def _overlap(first: dict, second: dict) -> tuple[int, int, str] | None:
         if a["field"].casefold() != b["field"].casefold():
             return None
         for broad, narrow in ((a, b), (b, a)):
-            if (broad["kind"] == "sender_domain"
-                    and narrow["kind"] == "sender_exact"
-                    and "@" in narrow["pattern"]
-                    and narrow["pattern"].rsplit("@", 1)[-1].casefold()
-                    == broad["pattern"].casefold()):
-                return (broad["id"], narrow["id"],
-                        "Exact From domain also matches this From address")
+            if broad["kind"] == "sender_domain" and narrow["kind"] == "sender_exact":
+                if ("@" in narrow["pattern"] and
+                        narrow["pattern"].rsplit("@", 1)[-1].casefold()
+                        == broad["pattern"].casefold()):
+                    return (broad["id"], narrow["id"],
+                            "Exact From domain also matches this From address")
+            if broad["kind"] == "sender_domain_family":
+                child = narrow["pattern"].casefold()
+                if narrow["kind"] == "sender_exact" and "@" in child:
+                    child = child.rsplit("@", 1)[-1]
+                elif narrow["kind"] not in ("sender_exact", "sender_domain"):
+                    continue
+                if in_domain_family(child, broad["pattern"].casefold()):
+                    return (broad["id"], narrow["id"],
+                            "Whole registered domain also matches exact child "
+                            "sender domains and addresses")
         return None
     if not av or not bv or av == bv:
         return None

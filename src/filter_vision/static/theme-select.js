@@ -7,7 +7,8 @@
   if (!picker) return;
 
   function normalize(value) {
-    return value === "purple" || value === "purble" ? value : "original";
+    return value === "original" || value === "purple" || value === "purble"
+      ? value : "purble";
   }
   function apply(value) {
     var theme = normalize(value);
@@ -15,7 +16,7 @@
     picker.value = theme;
   }
 
-  var remembered = "original";
+  var remembered = "purble";
   try {
     remembered = window.localStorage.getItem(storageKey);
   } catch (_error) {

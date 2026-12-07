@@ -231,7 +231,10 @@ class Store:
             con.execute("UPDATE app_preferences SET activity_limit=? WHERE id=1", (limit,))
 
     def record_pending_action(self, account_id: int, uid: int,
-                              rule_ids: list[int], preview: dict) -> int:
+                              rule_ids: list[int], preview: dict,
+                              *, raw_header: bytes | None = None,
+                              source_prefix: bytes | None = None,
+                              complete_mime: bytes | None = None) -> int:
         if not rule_ids or len(rule_ids) > 88 or not all(
                 type(r) is int and r > 0 for r in rule_ids):
             raise ValueError("Invalid matched rule IDs")
@@ -246,7 +249,27 @@ class Store:
                 "INSERT INTO message_actions(created_at,account_id,imap_uid,rule_ids,state,preview_ciphertext) "
                 "VALUES(?,?,?,?,?,?)",
                 (int(time.time()), account_id, uid, json.dumps(rule_ids), "pending", cipher))
-            return int(cursor.lastrowid)
+            action_id = int(cursor.lastrowid)
+        if raw_header is not None:
+            if source_prefix is None:
+                raise ValueError("Missing bounded source for mail archive")
+            from .message_archive import add as archive_message
+            # Must complete the disk-encrypted journal before live UID STORE
+            # can proceed. If this fails, the record stays pending and the
+            # caller fails CLOSED, never expunging unarchived email.
+            try:
+                archive_message(self, action_id, account_id, uid, rule_ids,
+                                raw_header, source_prefix, complete_mime)
+            except Exception:
+                # No mailbox mutation happened. Do not leave an erroneous
+                # "unconfirmed deletion" entry merely because archival failed.
+                # If cleanup itself fails, live deletion still fails closed.
+                with self.db() as con:
+                    con.execute(
+                        "DELETE FROM message_actions WHERE id=? AND state='pending'",
+                        (action_id,))
+                raise
+        return action_id
 
     def mark_action_deleted(self, action_id: int) -> None:
         with self.db() as con:

@@ -25,7 +25,7 @@ MAX_ITEMS = 86
 HEX = re.compile(r"^[a-f0-9]{64}$")
 RULE_KINDS = frozenset({
     "legacy_raw_header", "custom_raw_header", "raw_header_contains",
-    "click_destination", "sender_exact", "sender_domain",
+    "click_destination", "sender_exact", "sender_domain", "sender_domain_family",
     "header_exact", "header_contains", "subject_exact",
 })
 

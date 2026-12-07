@@ -44,6 +44,14 @@ class LiveIMAP:
         assert code == "UIDVALIDITY"
         return "UIDVALIDITY", [None] if self.change_uidvalidity else [b"1"]
 
+    @staticmethod
+    def _archived_mime():
+        return (b"From: archive@sender.invalid\r\n"
+                b"X-Campaign: Unique-77\r\n"
+                b"Subject: Test archived message\r\n"
+                b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
+                b"Safe text body from mock mailbox")
+
     def uid(self, command, *args):
         self.commands.append(command)
         if command == "SEARCH":
@@ -55,6 +63,12 @@ class LiveIMAP:
                                b"Subject: Test archived message\r\n"
                                b"Content-Type: text/plain; charset=utf-8\r\n\r\n"
                                b"Safe text body from mock mailbox")]
+            if args[1] == "(RFC822.SIZE)":
+                size = len(self._archived_mime())
+                return "OK", [(f"1 (RFC822.SIZE {size})".encode(), b"")]
+            if args[1].startswith("(BODY.PEEK[]<0.") and args[1].endswith(">)"):
+                assert args[1] == f"(BODY.PEEK[]<0.{len(self._archived_mime())+1}>)"
+                return "OK", [(b"complete", self._archived_mime())]
             assert args[1] == "(BODY.PEEK[HEADER])"
             if args[0] == b"3":
                 return "OK", [(b"HEADER", b"From: harmless@example.invalid\r\n"

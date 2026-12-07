@@ -19,6 +19,7 @@ from pathlib import Path
 from .import_legacy import legacy_matches
 from .live_matching import matches as match_custom, bounded_full_message, MatchError
 from .history import MAX_CAPTURE_BYTES, safe_email_preview
+from .message_archive import ArchiveError
 from .oauth import TokenVault, access_token_for
 from .storage import Store
 from .worker import DryRunError, _uid_validity, _header_bytes
@@ -210,10 +211,24 @@ def _scan_live(conn, account_id: int, rules: list[dict], journal=None) -> dict:
             if kind != "OK":
                 raise LiveSafetyError("Bounded message preview failed; refusing delete")
             try:
-                preview = safe_email_preview(header, _header_bytes(source))
+                source_prefix = _header_bytes(source)
+                preview = safe_email_preview(header, source_prefix)
+                archive_mime = complete_body
+                if isinstance(journal, Store) and archive_mime is None:
+                    # A separate, read-only bounded MIME fetch permits
+                    # complete archival of ordinary <=2 MiB Junk messages
+                    # matched by headers. Larger/unavailable MIME is honestly
+                    # marked partial, retaining the full ORIGINAL header plus
+                    # the existing bounded 32 KiB source prefix.
+                    try:
+                        archive_mime = bounded_full_message(conn, uid)
+                    except (MatchError, imaplib.IMAP4.error, OSError, ValueError):
+                        archive_mime = None
                 action_id = journal.record_pending_action(
-                    account_id, int(uid), matched, preview)
-            except (ValueError, TypeError, OSError):
+                    account_id, int(uid), matched, preview,
+                    raw_header=header, source_prefix=source_prefix,
+                    complete_mime=archive_mime)
+            except (ValueError, TypeError, OSError, ArchiveError):
                 raise LiveSafetyError("Cannot securely record matched message; refusing delete") from None
         kind, _ = conn.uid("STORE", uid, "+FLAGS.SILENT", r"(\Deleted)")
         if kind != "OK":

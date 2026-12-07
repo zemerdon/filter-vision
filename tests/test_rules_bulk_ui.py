@@ -29,7 +29,7 @@ def test_analyze_default_collapses_and_orders_plans(signed_in,app):
     assert '<details class="panel manual-evaluation"  id="manual-evaluate">' in result.text
     assert '<details class="panel shared-evidence">' in result.text
     assert 'Shared campaign evidence <span class="pill">' in result.text
-    kinds = [result.text.find("Exact sender-domain combination"),
+    kinds = [result.text.find("Sender-domain options (exact and whole domain)"),
              result.text.find("Fewest header conditions found")]
     assert all(i >= 0 for i in kinds) and kinds[0] < kinds[1]
     assert "Enable selected" in result.text

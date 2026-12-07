@@ -27,11 +27,12 @@ def test_six_message_four_domain_strategy_and_one_shared_link():
     domains, addresses=plans[1:]
     assert domains["kind"]=="sender_domain"
     assert (domains["count"],domains["total"],domains["missed"])==(6,6,0)
-    assert len(domains["items"])==4
-    assert sorted(x["count"] for x in domains["items"])==[1,1,2,2]
+    assert len(domains["items"])==5
+    assert sorted(x["count"] for x in domains["items"])==[1,1,2,2,6]
+    assert {x["value"] for x in domains["items"] if x["kind"] == "sender_domain_family"} == {"example.com"}
     assert addresses["kind"]=="sender_exact" and len(addresses["items"])==6
     assert (addresses["count"],addresses["total"])==(6,6)
-    assert all(x["kind"] in ("sender_domain","sender_exact") for p in (domains,addresses)
+    assert all(x["kind"] in ("sender_domain","sender_domain_family","sender_exact") for p in (domains,addresses)
                for x in p["items"])
     assert not any(x["kind"] in ("sender_suffix_evidence","click_destination")
                    for p in (domains,addresses) for x in p["items"])
@@ -57,7 +58,7 @@ def test_new_comparison_rendered_but_no_rule_auto_created(signed_in,app):
     resp=client.post("/analyze",data={"csrf":csrf},files=data)
     assert resp.status_code==200
     assert "Header-only coverage options" in resp.text
-    assert "Exact sender-domain combination" in resp.text
+    assert "Sender-domain options (exact and whole domain)" in resp.text
     assert "Exact sender-address combination" in resp.text
     assert "3/3 covered" in resp.text
     assert "1 new condition" in resp.text

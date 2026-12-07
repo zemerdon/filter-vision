@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="purble">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" sizes="256x256" href="/static/favicon.png?v=3">
   <link rel="stylesheet" href="/static/style.css">
   <link rel="stylesheet" href="/static/theme.css?v=2">
-  <script src="/static/theme-select.js?v=2" defer></script>
+  <script src="/static/theme-select.js?v=3" defer></script>
   <link rel="stylesheet" href="/static/ui-layout.css?v=1">
   <script src="/static/ui-layout.js?v=1" defer></script>
   {% block extra_head %}{% endblock %}
@@ -39,9 +39,9 @@
         <label class="theme-picker" for="fv-theme-select">
           <span>Theme</span>
           <select id="fv-theme-select" name="theme" aria-label="Colour theme">
-            <option value="original" selected>Original</option>
-            <option value="purple">Purple</option>
-            <option value="purble">Purble</option>
+            <option value="original">Original</option>
+            <option value="purple">Amethyst</option>
+            <option value="purble" selected>Purble</option>
           </select>
         </label>
       </div>

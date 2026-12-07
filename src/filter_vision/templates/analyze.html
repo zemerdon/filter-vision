@@ -267,7 +267,20 @@
               <input type="checkbox" name="selected" value="{{ item.token }}" form="{{ form_id }}">
               <span class="muted small">Select</span>
             </label></td>
-            <td class="value-cell"><strong>{{ item.value }}</strong></td>
+            <td class="value-cell">
+              {% if plan.kind == "sender_domain" %}
+                {% if item.kind == "sender_domain_family" %}
+                  <span class="pill">Whole domain + all subdomains</span>
+                {% else %}
+                  <span class="pill">Exact sender domain</span>
+                {% endif %}
+              {% endif %}
+              <strong>{{ item.value }}</strong>
+              {% if item.kind == "sender_domain_family" %}
+                <p class="muted small">Also matches {{ item.value }} itself and every subdomain.
+                  Broader than the selected examples; review legitimate senders before approval.</p>
+              {% endif %}
+            </td>
             <td><strong>{{ item.count }}/{{ plan.total }}</strong>
               <details class="candidate-evidence"><summary>View matching messages</summary>
                 <ul>{% for i in item.sample_ids %}<li>{{ samples[i].subject or samples[i].filename or 'Untitled sample' }}</li>{% endfor %}</ul>

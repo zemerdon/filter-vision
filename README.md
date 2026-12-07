@@ -77,12 +77,12 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 
 | Capability | Available today |
 | --- | --- |
-| **Private WebUI** | Responsive HTTPS console, Original / Purple / Purble theme selector and density controls |
+| **Private WebUI** | Responsive HTTPS console, Original / Amethyst / Purble theme selector (Purble default) and density controls |
 | **Microsoft OAuth2** | Browser authorization-code + PKCE for Outlook/Hotmail; encrypted token vault |
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
 | **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
-| **Consolidate Rules** | Review saved exact duplicates and limited overlapping matcher conditions without changing any rules |
+| **Consolidate Rules** | Inspect duplicate/overlapping rules, historical shared campaign headers from confirmed deleted mail, and optional recent read-only Junk comparisons; no automatic changes |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
 | **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
 | **Analyze candidate workflow** | Save drafts without leaving Analyze; hide saved suggestions; select and save or request approval for multiple new rules together |
@@ -93,9 +93,10 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Service controls** | Start, Stop and Restart Schedule; confirmed Run Now |
 | **Activity & statistics** | Readable server-local timestamps, total scans/examined/matched/deleted counts, failures and confirmed per-rule filtering counts |
 | **Expandable filtered emails** | Future confirmed matches show exact applied rules and encrypted text-only previews, with no attachments or active HTML |
+| **Rolling encrypted email archive** | Retain up to **2 GiB** of local ciphertext for future matched Junk deletions, including complete original headers and bounded MIME when available; oldest samples evicted first |
 | **Activity settings** | Show 25, 50, 100, 250 or 500 recent records; full audit statistics remain retained |
 | **Updates** | Three compact controls: Check for updates, Update and a collapsed expandable Changelog |
-| **Recovery** | Encrypted full-state backup including the private activity decryption key, with verified staging restore through protected server tooling |
+| **Recovery** | Encrypted operational-state backup with activity decryption key and verified staging restore; 2 GiB email archive requires separate encrypted-file preservation |
 
 ### Designed to avoid false positives
 
@@ -111,9 +112,10 @@ Filter Vision does **not** treat a suspicious message as permission to delete it
 - Live filtering requires protected account-and-rule approval.
 - The worker checks Junk, UID validity, message headers and UIDPLUS capabilities before deleting an approved match. For explicitly approved HTML-link rules, it parses bounded MIME without external network requests and verifies an unchanged second fetch before any UID-specific deletion.
 - A bounded, encrypted message-action history record is required **before** a future matched message can be permanently deleted; if that record cannot be saved, deletion is refused.
+- A separately encrypted rolling archive also stores the message's original headers and available bounded MIME **before** deletion; if this archive cannot be written safely, that message is not deleted.
 - Required safety checks fail closed rather than falling back to a mailbox-wide EXPUNGE.
 
-**A permanently expunged message cannot be restored by an application backup.**
+**A permanently expunged message cannot be restored by the standard operational-state application backup.** Future matching messages may have a bounded encrypted archive copy, but the 2 GiB archive is not automatically included in the 64 MiB backup.
 
 ## 🖥️ WebUI
 
@@ -145,7 +147,19 @@ Suggestions are **saved disabled**, never activated automatically. On Rules, a s
 
 Switch to **Manual evaluation** and choose a field (From address/domain, Subject, Reply-To, Return-Path, a named header, any header or HTML clickable destination) and a comparison (exact, contains, starts with, ends with or literal * wildcard). A pattern such as *hockey.com can show 2/4 matched and the exact matched and missed messages. It is read-only, never enables deletion and does not save a rule. Broad patterns can match legitimate mail.
 
-Selection evidence is kept temporarily in server RAM for at most 15 minutes, not saved as copies of email in SQLite. The live cleaner remains restricted to separately root-approved signatures.
+Manually selected evidence is kept in server RAM for at most 15 minutes and not saved as raw-email copies in SQLite; approved live-deletion archiving is a separate encrypted disk feature. The live cleaner remains restricted to separately root-approved signatures.
+
+## New in v0.2.15 — Amethyst, registered-domain options and 2 GiB mail history
+
+The top-right theme selector offers **Original, Amethyst and Purble**. Amethyst is the former Purple palette **renamed only for display**; existing `purple` browser preferences continue to work. Purble is the first-visit default but does not override a user's saved choice.
+
+**Analyze Email → Sender-domain options** offers the exact From subdomain and the parent registered domain with *all* its subdomains in **one section**, as separately selectable inert drafts. A parent-domain matcher must pass conservative offline recognized-domain checks, proper dot boundaries and the normal separate review/root-approval process; it never silently broadens an existing exact sender-domain rule.
+
+**Consolidate Rules** compares the saved rule definitions and now also investigates real email-header evidence. It examines **up to 120 recent confirmed deleted-message headers** from Filter Vision's new encrypted history and can optionally scan recent Junk headers read-only. Results can reveal repeatable campaign fragments and co-fired rules; they are not safe-to-delete certificates or automatic rule changes.
+
+The **2 GiB rolling archive** stores authenticated encrypted copies of approved-rule-matched Junk messages **before deletion**. It retains complete original headers and full MIME up to 2 MiB when safely available, or clearly marks a bounded partial copy. On reaching its size ceiling it evicts oldest ciphertext records. Archive persistence failure **prevents deletion** of the affected message. Old Activity previews never contained complete headers and cannot be backfilled retroactively.
+
+**Recovery note:** the existing **64 MiB** operational-state recovery archive does **not** include the up-to-2-GiB email archive. Retain the already-encrypted archive directory with its corresponding `activity.key` separately to preserve it through LXC disaster recovery.
 
 ## Header Signature Analysis (v0.2.14)
 

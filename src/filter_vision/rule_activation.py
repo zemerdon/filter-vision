@@ -22,7 +22,8 @@ from .live import LEGACY_SOURCE_SHA, LiveSafetyError, load_policy
 EXTRA_POLICY = Path("/etc/filter-vision/extra-rule-approvals.json")
 SUPPORTED = frozenset((
     "click_destination", "raw_header_contains", "sender_exact",
-    "sender_domain", "header_exact", "header_contains", "subject_exact",
+    "sender_domain", "sender_domain_family", "header_exact", "header_contains",
+    "subject_exact",
     "custom_raw_header",
 ))
 MAX_APPROVALS = 64

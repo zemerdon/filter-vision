@@ -17,6 +17,150 @@
   No rule is enabled, disabled, changed, removed or approved by this report.
   Nothing is fetched from Microsoft or written to the mailbox.
 </div>
+<div class="panel" id="consolidate-mail-evidence">
+  <h2>Historical email evidence <span class="pill">2 GB rolling archive</span></h2>
+  <p class="muted">Consolidation now compares real header evidence from future matched/deleted
+    Junk messages, as well as saved rule definitions. The encrypted local archive retains
+    original headers and message content up to the safe 2 MiB per-message limit; larger
+    or unavailable content is explicitly partial. When the 2 GiB ciphertext limit is
+    reached, the oldest archive samples are removed automatically.</p>
+  {% if archive_issue %}<p class="error" role="alert">{{ archive_issue }}</p>{% endif %}
+  {% if historical %}
+    <div class="consolidation-stats">
+      <div class="panel"><span class="muted small">Archived message copies</span>
+        <strong>{{ historical.stats.count }}</strong></div>
+      <div class="panel"><span class="muted small">Encrypted disk usage</span>
+        <strong>{{ "%.1f"|format(historical.stats.bytes / (1024*1024)) }} MiB</strong>
+        <span class="muted small">of 2,048 MiB cap</span></div>
+      <div class="panel"><span class="muted small">Confirmed deletions sampled</span>
+        <strong>{{ historical.confirmed_sampled }}</strong>
+        <span class="muted small">up to 120 recent archived messages</span></div>
+      <div class="panel"><span class="muted small">Older Activity previews</span>
+        <strong>{{ stored_action_counts.get("deleted", 0) }}</strong>
+        <span class="muted small">Previous previews lack raw headers</span></div>
+    </div>
+    {% if historical.unconfirmed_skipped %}
+      <p class="muted small">{{ historical.unconfirmed_skipped }}
+        unconfirmed archived action(s) excluded from consolidation;
+        pending does not prove a message was deleted.</p>
+    {% endif %}
+    {% if historical.stats.truncated %}
+      <p class="muted small">Historical analysis is bounded to
+        {{ historical.stats.sampled }} most recent readable encrypted entries
+        (24 MiB processing limit), not all {{ historical.stats.count }} stored entries.</p>
+    {% endif %}
+    {% if historical.report and historical.report.total %}
+      <h3>Common headers found in archived deleted messages</h3>
+      <p class="muted small">These are observed matches in historical spam, not
+        proof that a candidate is safe for legitimate email. Nothing is
+        automatically merged, approved, enabled or deleted.</p>
+      {% if historical.report.groups %}
+        <div class="table-wrap"><table class="consolidation-table">
+          <thead><tr><th>Proposed header fingerprint</th><th>Archived matches</th>
+            <th>Existing active-rule overlap</th></tr></thead>
+          <tbody>{% for group in historical.report.groups %}
+            <tr>
+              <td class="value-cell">
+                <span class="muted small">{{ "Named header: " + group.field if group.kind == "header_contains" else "Legacy raw-header fragment" }}</span>
+                <code>{{ group.value }}</code>
+                <span class="muted small">{{ group.risk }}</span>
+              </td>
+              <td><strong>{{ group.count }}/{{ historical.report.total }}</strong>
+                <span class="muted small">{{ group.sender_count }} distinct sender(s)</span>
+                <details><summary>Matched archived emails</summary>
+                  <ul>{% for idx in group.matched_indices[:12] %}
+                    <li>{{ historical.report.samples[idx].subject or "(No subject)" }}
+                      <span class="muted small">{{ historical.report.samples[idx].account_label }}
+                        · {{ historical.report.samples[idx].sender or "Unknown sender" }}</span></li>
+                  {% endfor %}</ul>
+                </details>
+              </td>
+              <td>{% if historical.report.policy_verified %}
+                    {{ group.already_covered }}/{{ group.count }}
+                    <span class="muted small">also match a currently active header rule</span>
+                  {% else %}
+                    <span class="muted">Current rule policy unverified</span>
+                  {% endif %}
+                  {% if group.already_saved %}<span class="muted small">Matcher already saved</span>{% endif %}
+              </td>
+            </tr>
+          {% endfor %}</tbody>
+        </table></div>
+      {% else %}
+        <p class="muted">No distinctive common header fragments were established
+          within the bounded archived sample. This is not evidence that none exist.</p>
+      {% endif %}
+      {% if historical.original_co_matches %}
+        <h3>Rules originally triggered together on archived messages</h3>
+        <p class="muted small">Historically recorded rule IDs; patterns or approvals
+          might have changed since deletion. Joint triggering does not prove
+          that either rule is redundant.</p>
+        <div class="table-wrap"><table class="consolidation-table">
+          <thead><tr><th>Originally matched rule IDs</th><th>Shared deleted messages</th></tr></thead>
+          <tbody>{% for pair in historical.original_co_matches %}
+            <tr><td>{% for rid in pair.rule_ids %}#{{ rid }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+              <td>{{ pair.count }}</td></tr>
+          {% endfor %}</tbody>
+        </table></div>
+      {% endif %}
+    {% else %}
+      <p class="muted">No confirmed archived deletions are available yet.
+        Historical header retention begins with the new archiving feature;
+        the older encrypted Activity previews cannot reconstruct headers
+        that were never stored.</p>
+    {% endif %}
+  {% endif %}
+</div>
+<div class="panel" id="consolidate-live-evidence">
+  <h2>Compare recent Junk header evidence</h2>
+  <p class="muted">An optional <strong>read-only</strong> scan examines up to 60 recent Junk message
+    headers from each approved Microsoft account. It fetches no bodies and never
+    marks messages read, moves messages, changes rules or deletes mail. Results
+    expire from this browser session after 15 minutes; a 60-second scan cooldown applies.</p>
+  {% if evidence_error %}<p class="error" role="alert">{{ evidence_error }}</p>{% endif %}
+  <form method="post" action="/analyze/headers/discover" class="analyze-toolbar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="return_to" value="consolidate">
+    <button type="submit" class="btn primary">Compare recent Junk headers</button>
+    <a class="btn small-btn" href="/analyze/headers">More detailed analysis</a>
+  </form>
+  {% if evidence %}
+    <p class="muted small">{{ evidence.total }} recent Junk headers examined across
+      {{ evidence.scans|length }} connected account(s), {{ evidence.groups|length }}
+      shared campaign hypothesis/hypotheses found.
+      {% if not evidence.policy_verified %}The current root-approved policy
+        could not be independently verified, so overlaps are unknown.{% endif %}
+    </p>
+    {% if evidence.co_matched_rules %}
+      <h3>Active rules matching the same recent Junk emails</h3>
+      <div class="table-wrap"><table class="consolidation-table">
+        <thead><tr><th>Rule pair</th><th>Shared matches</th></tr></thead>
+        <tbody>{% for pair in evidence.co_matched_rules %}
+          <tr><td>{% for rid in pair.rule_ids %}<a href="/rules/{{ rid }}/edit">#{{ rid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
+            <td>{{ pair.count }}/{{ evidence.total }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    {% endif %}
+    {% if evidence.groups %}
+      <h3>Shared headers in recent Junk emails</h3>
+      <div class="table-wrap"><table class="consolidation-table">
+        <thead><tr><th>Header hypothesis</th><th>Matched samples</th><th>Already covered</th></tr></thead>
+        <tbody>{% for item in evidence.groups %}
+          <tr><td class="value-cell"><span class="muted small">{{ item.field }}</span>
+                  <code>{{ item.value }}</code></td>
+            <td>{{ item.count }}/{{ evidence.total }}</td>
+            <td>{{ item.already_covered if item.already_covered is not none else "Unknown" }}</td></tr>
+        {% endfor %}</tbody>
+      </table></div>
+    {% else %}
+      <p class="muted small">No repeatable campaign fragments were found
+        in the current read-only Junk sample.</p>
+    {% endif %}
+  {% else %}
+    <p class="muted small">No recent Junk scan is cached. Existing rule-string
+      comparisons alone cannot reveal patterns only present in email headers.</p>
+  {% endif %}
+</div>
 {% if not report.verified %}
 <div class="error" role="status">
   Protected live rule state could not be independently verified.

@@ -13,6 +13,7 @@ from email.utils import parseaddr
 
 from .analysis import _click_destinations, MAX_FILE_BYTES
 from .import_legacy import legacy_matches
+from .domain_family import in_domain_family
 
 
 
@@ -31,11 +32,16 @@ def matches(rule: dict, header: bytes, full_message: bytes | None = None) -> boo
         msg = BytesHeaderParser(policy=policy.default).parsebytes(header+b"\r\n\r\n")
         if len(msg.defects) > 10:
             raise MatchError("Malformed mail headers")
-        if kind in ("sender_exact", "sender_domain"):
+        if kind in ("sender_exact", "sender_domain", "sender_domain_family"):
             sender = parseaddr(str(msg.get("From", "")))[1].lower()
             if kind == "sender_exact":
                 return sender.casefold() == value
-            return "@" in sender and sender.rsplit("@", 1)[-1].casefold() == value
+            if "@" not in sender:
+                return False
+            domain = sender.rsplit("@", 1)[-1].casefold()
+            if kind == "sender_domain":
+                return domain == value
+            return in_domain_family(domain, value)
         if kind == "subject_exact":
             return str(msg.get("Subject", "")).strip().casefold() == value
         if kind in ("header_exact", "header_contains"):
