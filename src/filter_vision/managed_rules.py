@@ -42,8 +42,16 @@ def normalize(kind: str, field: str, value: str, label: str) -> dict:
     if kind in ("legacy_raw_header", "custom_raw_header"):
         if field not in ("raw", "All raw headers"):
             raise ManagedError("Unexpected raw header field")
-        if (not 8 <= len(value) <= 255 or
-                any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        # The explicitly delimited short sender-label exception is subject
+        # to the same root-owned source approval and preview as other raw
+        # signatures. Original imported signatures are never rewritten.
+        if (kind == "custom_raw_header"
+                and not (8 <= len(value) <= 255 or
+                         re.fullmatch(r"@[a-z0-9-]{2,4}\.", value, re.I))):
+            raise ManagedError("Invalid custom raw-header signature")
+        if (kind == "legacy_raw_header" and not 8 <= len(value) <= 255):
+            raise ManagedError("Invalid original raw-header signature")
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
             raise ManagedError("Invalid original raw-header signature")
     else:
         try:

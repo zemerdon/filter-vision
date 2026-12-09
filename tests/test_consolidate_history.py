@@ -131,7 +131,9 @@ def test_existing_header_scan_may_return_to_consolidate_without_new_network_path
         "csrf":csrf,"return_to":"consolidate"},follow_redirects=False)
     assert result.status_code==303 and result.headers["location"]=="/rules/consolidate"
     page=client.get("/rules/consolidate")
-    assert "4 recent Junk headers examined" in page.text
+    assert "4 current Junk" in page.text
+    assert "0 archived confirmed deletions" in page.text
+    assert "Broad qualities shared across current and archived spam" in page.text
     assert "campaign-sentinel-2026-stable" in page.text
     assert "Current rule policy" in page.text or "current root-approved policy" in page.text
     again=client.post("/analyze/headers/discover",data={

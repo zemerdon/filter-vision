@@ -13,6 +13,50 @@ from .header_discovery import analyze_samples
 from .message_archive import recent_headers, ArchiveError
 
 
+def recent_confirmed_samples(store, *, limit: int = 60) -> tuple[list[dict], dict]:
+    """Bounded older deleted-spam headers for comparisons with fresh Junk.
+
+    The sample is never stored again or used for deletion decisions. Pending,
+    missing or failed action IDs are excluded. Returning decoded evidence
+    occurs only within this read-only request, not the browser session cache.
+    """
+    if type(limit) is not int or not 1 <= limit <= 60:
+        raise ArchiveError("Invalid historical comparison sample limit")
+    entries, archive = recent_headers(store, limit=limit)
+    if not entries:
+        return [], {"account_label": "Archived confirmed spam",
+                    "examined": 0, "skipped": 0, "total_uids": 0,
+                    "truncated": False, "archive_count": archive["count"]}
+    ids = [int(item["action_id"]) for item in entries]
+    with store.db() as con:
+        q = ",".join("?" for _ in ids)
+        confirmed = {int(row["id"]): str(row["state"])
+                     for row in con.execute(
+                         f"SELECT id,state FROM message_actions WHERE id IN ({q})", ids)}
+    samples = []
+    skipped = 0
+    for record in entries:
+        if confirmed.get(record["action_id"]) != "deleted":
+            skipped += 1
+            continue
+        parsed = inspect_eml("Archived Junk header.eml",
+                            record["header"] + b"\r\n\r\n")
+        samples.append({
+            "header": record["header"],
+            "evidence": parsed["raw_header_evidence"],
+            "account_id": record["account_id"],
+            "account_label": f"Archived · Account #{record['account_id']}",
+            "sender": parsed["sender"][:150],
+            "subject": parsed["subject"][:160],
+            "source": "archived",
+        })
+    stats = {"account_label": "Archived confirmed spam", "examined": len(samples),
+             "skipped": skipped, "total_uids": archive["count"],
+             "truncated": len(entries) < archive["count"],
+             "archive_count": archive["count"]}
+    return samples, stats
+
+
 def historical_report(store) -> dict:
     items, summary = recent_headers(store)
     output = {

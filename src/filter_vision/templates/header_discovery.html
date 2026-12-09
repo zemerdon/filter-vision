@@ -1,27 +1,31 @@
 {% extends "base.html" %}
 {% block title %}Header Signature Analysis{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/static/header-discovery.css?v=1">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/header-discovery.css?v=2">{% endblock %}
 {% block content %}
 <div class="heading">
   <div>
     <p class="eyebrow">SPAM INTELLIGENCE / READ-ONLY</p>
     <h1>Header Signature Analysis</h1>
-    <p class="muted">Find stable spam-campaign fingerprints across both approved Junk accounts,
-      including rotating header identifiers and legacy-compatible raw-header patterns.</p>
+    <p class="muted">Find <strong>all detectable shared qualities</strong>: sender subdomains,
+      transport/authentication signals, broad routing fragments, and campaign markers.
+      Compare current Junk with previous archived spam even when sender domains rotate.</p>
   </div>
   <a class="btn small-btn" href="/analyze">Back to Analyze Email</a>
 </div>
 <div class="info">
-  <strong>Safety:</strong> this scan reads only headers using read-only IMAP.
-  It does not download bodies, mark mail read, change any rule, or delete messages.
-  Findings are evidence from sampled Junk, <strong>not proof of safety against legitimate mail</strong>.
-  New rules are never enabled automatically.
+  <strong>Read-only:</strong> The scanner reads Junk headers and archived
+  previously deleted spam, not message bodies in the live mailbox.
+  <strong>Broad or risky similarities are shown rather than suppressed.</strong>
+  Similarities may also be present in legitimate mail. Saving an available
+  matcher only creates an inactive, unscoped draft; a fresh read-only preview
+  and root approval are still needed for deletion.
 </div>
 <div class="panel">
   <h2>Scan approved Junk headers</h2>
-  <p class="muted">Up to {{ limit_per_account }} most recent messages per approved connected
-    account ({{ limit_per_account * 2 }} maximum). The result stays in this browser's
-    short-lived server session for 15 minutes and replaces an earlier discovery scan.</p>
+  <p class="muted">Compare up to {{ limit_per_account }} recent current Junk
+    messages per connected account with up to 60 previously archived confirmed
+    deletions. Results stay in this browser session for 15 minutes. Only
+    derived evidence is cached, never extra raw email copies.</p>
   {% if connected_accounts %}
   <div class="header-discovery-accounts">
   {% for account in connected_accounts %}
@@ -50,8 +54,9 @@
 {% endif %}
 {% if report %}
 <div class="header-discovery-stats">
-  <div class="panel"><span class="muted small">Junk headers analyzed</span><strong>{{ report.total }}</strong></div>
-  <div class="panel"><span class="muted small">Shared signature hypotheses</span><strong>{{ report.groups|length }}</strong></div>
+  <div class="panel"><span class="muted small">Headers compared</span><strong>{{ report.total }}</strong><span class="muted small">{{ report.live_sample_count }} current · {{ report.archived_sample_count }} archived</span></div>
+  <div class="panel"><span class="muted small">All shared observations</span><strong>{{ report.observations.total }}</strong><span class="muted small">{{ report.observations["items"]|length }} shown</span></div>
+  <div class="panel"><span class="muted small">Narrow signature suggestions</span><strong>{{ report.groups|length }}</strong></div>
   <div class="panel"><span class="muted small">Legitimate controls</span><strong>{{ report.controls_checked }}</strong></div>
   <div class="panel"><span class="muted small">Active policy</span>
     <strong>{{ "Verified" if report.policy_verified else "Unverified" }}</strong></div>
@@ -60,12 +65,12 @@
   <h2>Collection coverage</h2>
   <div class="table-wrap">
     <table class="header-discovery-table">
-      <thead><tr><th>Account</th><th>Headers analyzed</th><th>Skipped</th><th>Available in Junk</th></tr></thead>
+      <thead><tr><th>Account</th><th>Headers analyzed</th><th>Skipped</th><th>Available / retained</th></tr></thead>
       <tbody>
       {% for item in report.scans %}
       <tr><td>{{ item.account_label }}</td><td>{{ item.examined }}</td>
           <td>{{ item.skipped }}</td><td>{{ item.total_uids }}
-          {% if item.truncated %}<span class="muted small"> (recent {{ limit_per_account }} sampled)</span>{% endif %}
+          {% if item.truncated %}<span class="muted small"> (bounded recent sample)</span>{% endif %}
           </td></tr>
       {% endfor %}
       </tbody>
@@ -96,8 +101,83 @@
     Junk sample coverage as a false-positive rate.</p>
   {% endif %}
 </div>
+<div class="panel" id="all-common-header-qualities">
+  <h2>All shared header qualities <span class="pill">{{ report.observations["items"]|length }} shown</span></h2>
+  <p class="muted">Includes sender-label patterns, Microsoft/Google transport,
+    authentication fields, common header names and repeated values.
+    <strong>None are hidden because of false-positive risk.</strong>
+    This is observed evidence, not a safety or ownership claim.
+    Broad saved drafts use the existing case-insensitive literal raw-header
+    matcher, which can match anywhere in the message headers.</p>
+  <div class="header-observation-summary">
+    {% for kind,count in report.observations.categories.items() %}
+      <span class="pill">{{ kind|replace("_", " ")|title }}: {{ count }}</span>
+    {% endfor %}
+  </div>
+  {% if report.observations.truncated %}
+    <p class="muted small">{{ report.observations.total }} common observations;
+      showing the first {{ report.observations.limit }} ranked entries per scan.</p>
+  {% endif %}
+  {% if report.observations.field_budget_hit_samples or report.observations.token_budget_hit_samples %}
+    <p class="muted small">Evidence limits reached on
+      {{ report.observations.field_budget_hit_samples }} field-heavy /
+      {{ report.observations.token_budget_hit_samples }} token-heavy samples.
+      More similarities may exist in very large headers.</p>
+  {% endif %}
+  {% if report.observations["items"] %}
+    <div class="table-wrap"><table class="header-observation-table">
+      <thead><tr><th>Observed quality</th><th>Matching emails</th>
+        <th>Risk / implementation</th><th>Review option</th></tr></thead>
+      <tbody>{% for item in report.observations["items"] %}
+        <tr>
+          <td class="header-discovery-value">
+            <span class="muted small">{{ item.title }} · {{ item.field }}</span>
+            <code>{{ item.value }}</code>
+          </td>
+          <td>
+            <strong>{{ item.count }}/{{ report.total }}</strong>
+            <span class="muted small">{{ item.current_matches }} current Junk · {{ item.archived_matches }} archived</span>
+            <details class="header-discovery-matches">
+              <summary>Matching messages</summary>
+              <ul>{% for idx in item.matched_indices[:16] %}
+                <li>{{ report.samples[idx].subject or "(No subject)" }}
+                  <span class="muted small">{{ report.samples[idx].account_label }}
+                    · {{ report.samples[idx].sender or "Unknown sender" }}</span>
+                </li>{% endfor %}</ul>
+              {% if item.count > 16 %}<span class="muted small">Showing 16 of {{ item.count }}.</span>{% endif %}
+            </details>
+          </td>
+          <td><span class="muted small">{{ item.risk }}</span>
+            <span class="muted small">{{ item.support }}</span>
+            {% if report.controls_checked and item.controls_matched is not none %}
+              <p class="header-discovery-warning">{{ item.controls_matched }}/{{ report.controls_checked }} legitimate controls also matched</p>
+            {% endif %}
+          </td>
+          <td>
+            {% if item.can_save %}
+              {% if item.already_saved %}
+                <span class="muted small">Already saved</span>
+              {% else %}
+                <form method="post" action="/analyze/headers/draft">
+                  <input type="hidden" name="csrf" value="{{ csrf }}">
+                  <input type="hidden" name="token" value="{{ item.token }}">
+                  <button class="btn small-btn" type="submit">Save disabled draft</button>
+                </form>
+              {% endif %}
+              <span class="muted small">Literal raw-header match; separate root approval required</span>
+            {% else %}
+              <span class="muted small">Observation only; no matching live-rule operator yet</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}</tbody></table></div>
+  {% else %}
+    <p class="muted">No repeated header observations across these samples.
+      This is possible when just one message is available.</p>
+  {% endif %}
+</div>
 <div class="panel">
-  <h2>Grouped header signature suggestions <span class="pill">{{ report.groups|length }}</span></h2>
+  <h2>Narrow campaign-specific signature suggestions <span class="pill">{{ report.groups|length }}</span></h2>
   <p class="muted">Groups are ranked by observed Junk matches and specificity,
     not predicted safety. Named-header fragments match only that header. Legacy-style
     fragments match the text anywhere in raw headers and require extra scrutiny.</p>
@@ -168,8 +248,6 @@
         <td>
           {% if group.already_saved %}
             <span class="muted small">Already saved</span>
-          {% elif group.controls_matched is not none and group.controls_matched > 0 %}
-            <span class="muted small">Draft blocked by legitimate match</span>
           {% else %}
           <form method="post" action="/analyze/headers/draft">
             <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -185,9 +263,9 @@
     </table>
   </div>
   {% else %}
-  <p class="muted">No stable, repeatable campaign fragment found in these headers.
-    That does not mean there is no spam campaign; the sampled headers may lack
-    distinctive shared metadata.</p>
+  <p class="muted">No narrow campaign-specific suggestion found.
+    See <a href="#all-common-header-qualities">All shared header qualities</a>
+    for broader and risky similarities the old detector did not report.</p>
   {% endif %}
 </div>
 <div class="info">

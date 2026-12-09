@@ -7,7 +7,8 @@
   var root = document.documentElement;
   var densities = ["comfortable", "compact", "ultraCompact"];
   var fonts = ["small", "normal", "large"];
-  var sidebars = ["normal", "compact", "ultraCompact"];
+  /* Auto follows main density. Explicit sidebar spacing remains an override. */
+  var sidebars = ["auto", "normal", "compact", "ultraCompact"];
   var spacing = {
     table: {property: "--fv-cell-y", min: 2, max: 18, presets: [11, 7, 4]},
     page: {property: "--fv-page-x", min: 8, max: 48, presets: [30, 24, 17]},
@@ -16,7 +17,7 @@
     forms: {property: "--fv-form-gap", min: 4, max: 28, presets: [16, 12, 8]}
   };
   var defaults = {
-    density: "comfortable", font: "normal", sidebar: "normal",
+    density: "comfortable", font: "normal", sidebar: "auto",
     borders: true, reduceMotion: false, spacing: {}
   };
   var state = read();
@@ -60,8 +61,8 @@
   function presetValue(name) {
     var option = spacing[name];
     var index = densities.indexOf(state.density);
-    if (name === "sidebar") {
-      index = sidebars.indexOf(state.sidebar);
+    if (name === "sidebar" && state.sidebar !== "auto") {
+      index = sidebars.indexOf(state.sidebar) - 1;
     }
     return option.presets[Math.max(0, index)];
   }
@@ -136,6 +137,15 @@
     var element = byId(item[0]);
     if (!element) return;
     element.addEventListener("change", function () {
+      if (item[1] === "density") {
+        // Selecting an overall density synchronizes every menu. A separate
+        // sidebar choice AFTER this action is still an explicit override.
+        state.sidebar = "auto";
+        // A density choice is a complete preset: old custom axis spacing
+        // must not leave Compact-sized panels inside Ultra Compact mode.
+        // Users can deliberately customize the axes AFTER this selection.
+        state.spacing = {};
+      }
       update(item[1], validChoice(element.value, item[2], defaults[item[1]]));
     });
   });

@@ -26,7 +26,8 @@ from .rule_activation import ActivationError
 
 MAX_ACCOUNTS = 2
 MAX_PER_ACCOUNT = 60
-MAX_TOTAL = MAX_ACCOUNTS * MAX_PER_ACCOUNT
+MAX_HISTORICAL = 60
+MAX_TOTAL = MAX_ACCOUNTS * MAX_PER_ACCOUNT + MAX_HISTORICAL
 MAX_COLLECTED_HEADERS = 8 * 1024 * 1024
 MAX_GROUPS = 24
 MAX_CANDIDATES_EXAMINED = 400
@@ -121,6 +122,21 @@ class DiscoveryMemory:
                 except (MatchError, ValueError, TypeError):
                     raise DiscoveryError("Could not safely compare the legitimate controls") from None
                 group["controls_matched"] = hits
+            # Legitimate controls are evidence, not a hidden selection filter.
+            # Broad observations use the same actual live matcher when a
+            # draft is available; descriptive fields remain descriptive.
+            for item in result.get("observations", {}).get("items", []):
+                if not item["can_save"]:
+                    item["controls_matched"] = None
+                    continue
+                rule = {"kind": item["draft_kind"],
+                        "field": item["draft_field"],
+                        "pattern": item["draft_value"]}
+                try:
+                    item["controls_matched"] = sum(
+                        bool(matches(rule, raw)) for raw in samples)
+                except (MatchError, ValueError, TypeError):
+                    raise DiscoveryError("Could not evaluate legitimate controls")
             result["controls_checked"] = len(samples)
             self._states[key] = {"at": time.monotonic(), "report": result}
             return copy.deepcopy(result)
@@ -210,7 +226,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
     This is coverage of sampled Junk only, not a spam precision estimate.
     No result is eligible for automatic activation.
     """
-    if not 1 <= len(samples) <= MAX_TOTAL or len(stats) > MAX_ACCOUNTS:
+    if not 1 <= len(samples) <= MAX_TOTAL or len(stats) > MAX_ACCOUNTS + 1:
         raise DiscoveryError("Invalid or oversized header sample collection")
     if any(not isinstance(s.get("header"), bytes)
            or not isinstance(s.get("evidence"), bytes)
@@ -355,15 +371,23 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
             "risk": ("Raw-header-anywhere: can match another header"
                      if raw else "Specific named-header substring; review"),
         })
+    from .header_observations import analyze_observations
+    # No exclusion based on false-positive risk: the owner can inspect ALL
+    # bounded broad header similarities, separately from narrow rule drafts.
+    observations = analyze_observations(samples, known)
+    live_count = sum(s.get("source") != "archived" for s in samples)
+    archived_count = len(samples) - live_count
     # After the aggregation the caller must discard samples and headers:
     # only compact descriptions are added to a short-lived report.
     return {
         "total": len(samples), "scans": stats, "policy_verified": verified,
         "co_matched_rules": co_matched, "co_matches_truncated": pairs_truncated,
-        "groups": groups, "controls_checked": 0,
+        "groups": groups, "observations": observations, "controls_checked": 0,
+        "live_sample_count": live_count, "archived_sample_count": archived_count,
         "samples": [
             {"account_label": s["account_label"],
-             "sender": s["sender"], "subject": s["subject"]}
+             "sender": s["sender"], "subject": s["subject"],
+             "source": s.get("source", "current")}
             for s in samples
         ],
     }

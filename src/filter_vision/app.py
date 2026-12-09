@@ -32,8 +32,9 @@ from .analysis import (MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES,
                        inspect_eml, suggestions, coverage_options, validate_rule,
                        candidate_signature, candidate_token)
 from .rule_consolidation import read_only_report, ConsolidationError
-from .historical_evidence import historical_report
+from .historical_evidence import historical_report, recent_confirmed_samples
 from .message_archive import ArchiveError, stats as archive_stats
+from .archive_browse import browse as browse_encrypted_archive, detail as archived_email_detail
 from .header_discovery import (
     scan_headers, analyze_samples, DiscoveryMemory, DiscoveryError,
     benign_header_bytes, MAX_CONTROL_FILES, MAX_CONTROL_BYTES,
@@ -843,10 +844,18 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     group, metadata = scan_headers(account, token)
                     samples.extend(group)
                     stats.append(metadata)
+                # Join bounded archived confirmed deletions with CURRENT
+                # Junk to detect campaigns whose sender domains changed.
+                # Only read-only archived headers, never bodies or pending
+                # actions; no archive writes and no mailbox mutations.
+                archived, historical_stats = recent_confirmed_samples(store, limit=60)
+                if archived:
+                    samples.extend(archived)
+                    stats.append(historical_stats)
                 if not samples:
-                    raise DiscoveryError("No readable Junk headers in the selected window")
+                    raise DiscoveryError("No readable Junk or archived headers available")
                 report = analyze_samples(samples, store, stats)
-            except (DiscoveryError, OAuthError, BrowseError, ValueError, OSError):
+            except (DiscoveryError, OAuthError, BrowseError, ArchiveError, ValueError, OSError):
                 return scan_error(
                     "Read-only header discovery failed or Junk had no readable "
                     "headers. Check the Microsoft connections and try again.",
@@ -913,20 +922,26 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         candidate = next(
             (g for g in report["groups"] if g["token"] == token), None)
         if candidate is None:
+            candidate = next(
+                (item for item in report.get("observations", {}).get("items", [])
+                 if item["token"] == token and item.get("can_save")), None)
+        if candidate is None:
             return header_discovery_page(
                 request, sess, error="Unknown or expired candidate", status=409)
-        if candidate["controls_matched"] is not None and candidate["controls_matched"] > 0:
-            return header_discovery_page(
-                request, sess,
-                error="This candidate matched a legitimate control. "
-                      "It cannot be saved from Header Discovery.",
-                status=409)
+        # Control matches remain prominently visible in analysis but do not
+        # suppress a user's request to save an INACTIVE DRAFT. Root approval
+        # still requires an independent fresh read-only source preview.
+        if not candidate.get("can_save", True):
+            return header_discovery_page(request, sess,
+                error="Observation has no verified supported matcher", status=409)
         # Saving an explicit selection only produces an inactive, unscoped
         # draft. Existing duplicates are rejected. Root authorization and
         # a fresh bounded read-only preview are separate operations.
         try:
             result = save_disabled_drafts(store, [
-                (candidate["kind"], candidate["field"], candidate["value"])])
+                (candidate.get("draft_kind") or candidate["kind"],
+                 candidate.get("draft_field") or candidate["field"],
+                 candidate.get("draft_value") or candidate["value"])])
         except ValueError:
             return header_discovery_page(
                 request, sess, error="Candidate changed or is already saved",
@@ -1867,6 +1882,48 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         except RuleManagementError as error:
             return HTMLResponse(str(error), status_code=error.status_code)
         return RedirectResponse("/rules", status_code=303)
+
+    @app.get("/archive", response_class=HTMLResponse)
+    def archived_emails(request: Request, account: str = "", sender: str = "",
+                        rule: str = "", date_from: str = "", date_to: str = "",
+                        before: str = ""):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        try:
+            archive = browse_encrypted_archive(
+                store, account=account, sender=sender, rule=rule,
+                date_from=date_from, date_to=date_to, before=before)
+        except (ArchiveError, ValueError, TypeError, OSError):
+            return render(request, "archive.html", active="archive", sess=sess,
+                          archive=None,
+                          error="Archived emails could not be read safely. "
+                                "No mail or saved records were changed.",
+                          next_query="")
+        params = {
+            "account": account, "sender": sender, "rule": rule,
+            "date_from": date_from, "date_to": date_to,
+            "before": archive.get("before") or "",
+        }
+        next_query = urlencode({k: v for k, v in params.items() if v})
+        return render(request, "archive.html", active="archive", sess=sess,
+                      archive=archive, error="", next_query=next_query)
+
+    @app.get("/archive/{record_id}", response_class=HTMLResponse)
+    def archived_email_view(request: Request, record_id: str):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        try:
+            record = archived_email_detail(store, record_id)
+        except (ArchiveError, ValueError, TypeError, OSError):
+            return HTMLResponse(
+                "The encrypted archive entry could not be validated; "
+                "no message was modified.", status_code=409)
+        if record is None:
+            return HTMLResponse("Archive entry no longer retained", status_code=404)
+        return render(request, "archived_email_detail.html",
+                      active="archive", sess=sess, email=record)
 
     @app.get("/activity", response_class=HTMLResponse)
     def activity(request: Request):

@@ -74,7 +74,7 @@ def test_bounded_cross_account_discovery_and_named_header_recommendations(app, m
     monkeypatch.setattr(discovery, "_active_policy",
                         lambda *args: (False, {}))
     samples = [
-        parsed(1 if i < 60 else 2, i) for i in range(MAX_TOTAL)
+        parsed(1 if i < 60 else 2, i) for i in range(MAX_PER_ACCOUNT * 2)
     ]
     report = analyze_samples(samples, app.state.store, [
         {"account_id": 1, "examined": 60},
@@ -261,32 +261,37 @@ def test_page_readonly_workflow_csrf_drafts_and_legitimate_block(
     assert "Save disabled draft" in view.text
     group=next(g for g in report["groups"] if g["kind"]=="header_contains"
                and g["value"]=="stable-2026-sender999")
-    # Known benign match blocks the explicit draft, but no other rules move.
+    # Control-match information is shown, but owner-selected drafts are
+    # permitted to remain inactive; root approval remains separate.
     result=client.post(
         "/analyze/headers/controls",data={"csrf":csrf},
         files=[("files",("legitimate.eml",mail(99),"message/rfc822"))],
         follow_redirects=False)
     assert result.status_code==303
-    blocked=client.post("/analyze/headers/draft",data={
-        "csrf":csrf,"token":group["token"]})
-    assert blocked.status_code==409 and "matched a legitimate control" in blocked.text
+    preview=client.get("/analyze/headers")
+    assert "legitimate control" in preview.text
+    saved=client.post("/analyze/headers/draft",data={
+        "csrf":csrf,"token":group["token"]},follow_redirects=False)
+    assert saved.status_code==303
     with app.state.store.db() as con:
-        assert con.execute("SELECT COUNT(*) FROM rules").fetchone()[0]==before
+        assert con.execute("SELECT COUNT(*) FROM rules").fetchone()[0]==before+1
+        saved_rule=con.execute("SELECT enabled,action FROM rules").fetchone()
+        assert saved_rule["enabled"]==0 and saved_rule["action"]=="draft"
     # Repeated click is throttled rather than re-fetching Microsoft mail.
     throttled=client.post("/analyze/headers/discover",data={"csrf":csrf})
     assert throttled.status_code==429
     # Simulate the next permitted scan after the 60-second quiet period.
     app.state.header_discovery._last_scan -= 61
-    # Scan again and save one safe-but-still-inactive draft by direct click.
+    # Scan again; repeated selection is a duplicate, not a new policy rule.
     again=client.post("/analyze/headers/discover",data={"csrf":csrf},
                       follow_redirects=False)
     assert again.status_code==303
     report=app.state.header_discovery.get(csrf)
     group=next(g for g in report["groups"] if g["kind"]=="header_contains"
                and g["value"]=="stable-2026-sender999")
-    saved=client.post("/analyze/headers/draft",data={
+    duplicate=client.post("/analyze/headers/draft",data={
         "csrf":csrf,"token":group["token"]},follow_redirects=False)
-    assert saved.status_code==303
+    assert duplicate.status_code==409
     with app.state.store.db() as con:
         rows=[dict(r) for r in con.execute("SELECT * FROM rules")]
     assert len(rows)==before+1

@@ -22,8 +22,8 @@ def test_disabled_account_draft(signed_in, app):
 
 def test_stable_updates_queues_fixed_action(signed_in, app, monkeypatch):
     client, csrf = signed_in
-    payload = { "tag_name": "v0.2.16", "html_url":
-               "https://github.com/zemerdon/filter-vision/releases/tag/v0.2.16",
+    payload = { "tag_name": "v0.2.18", "html_url":
+               "https://github.com/zemerdon/filter-vision/releases/tag/v0.2.18",
                 "target_commitish": "stable", "prerelease": False, "draft": False,
                "body": "- Added activity statistics\n- Fixed update version display"}
     def fake_open(*args, **kwargs):
@@ -32,7 +32,7 @@ def test_stable_updates_queues_fixed_action(signed_in, app, monkeypatch):
     assert client.post("/updates/check", data={"csrf": csrf},
                        follow_redirects=False).status_code == 303
     page = client.get("/updates").text
-    assert "v0.2.16" in page
+    assert "v0.2.18" in page
     assert '<button type="submit" class="btn primary">Update</button>' in page
     assert "<summary class=\"btn\">Changelog</summary>" in page
     assert '<details class="updates-changelog">' in page
@@ -89,36 +89,36 @@ def test_updates_running_version_not_stale_after_a_completed_upgrade(
         client, app, monkeypatch):
     import importlib
     web=importlib.import_module("filter_vision.app")
-    assert web.__version__ == "0.2.15"
+    assert web.__version__ == "0.2.17"
     app.state.latest={
-          "tag":"v0.2.16",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.16",
+          "tag":"v0.2.18",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.18",
         "is_newer":True, "notes":["An old cached release"], "error":"",
     }
     monkeypatch.setattr(web,"update_status",lambda: {
         "state":"success", "version":"v0.2.3", "detail":"Earlier success"})
     page=client.get("/updates").text
-    assert "v0.2.15" in page
+    assert "v0.2.17" in page
     assert "Update available" in page
     assert '<button type="submit" class="btn primary">Update</button>' in page
     assert "while it restarts" not in page
     app.state.latest={
-         "tag":"v0.2.16",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.16",
+         "tag":"v0.2.18",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.18",
         "is_newer":True,"notes":["Privacy-friendly scan history"],"error":"",
     }
     monkeypatch.setattr(web,"update_status",lambda: {
-         "state":"success", "version":"v0.2.16", "detail":"Install completed"})
+         "state":"success", "version":"v0.2.18", "detail":"Install completed"})
     page=client.get("/updates").text
-    assert "this WebUI is still running v0.2.15 while it restarts" in page
+    assert "this WebUI is still running v0.2.17 while it restarts" in page
     assert 'http-equiv="refresh"' in page
     assert '<button type="submit" class="btn primary">Update</button>' not in page
 
 
 def test_release_notes_html_is_escaped(client, app, monkeypatch):
     app.state.latest={
-         "tag":"v0.2.16",
-        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.16",
+         "tag":"v0.2.18",
+        "url":"https://github.com/zemerdon/filter-vision/releases/tag/v0.2.18",
         "is_newer":True,"notes":["<script>alert('XSS')</script>"],"error":"",
     }
     html=client.get("/updates").text

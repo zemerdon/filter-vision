@@ -19,6 +19,7 @@
 </div>
 <div class="panel" id="consolidate-mail-evidence">
   <h2>Historical email evidence <span class="pill">2 GB rolling archive</span></h2>
+  <p><a class="btn small-btn" href="/archive">Browse archived emails</a></p>
   <p class="muted">Consolidation now compares real header evidence from future matched/deleted
     Junk messages, as well as saved rule definitions. The encrypted local archive retains
     original headers and message content up to the safe 2 MiB per-message limit; larger
@@ -50,7 +51,27 @@
         (24 MiB processing limit), not all {{ historical.stats.count }} stored entries.</p>
     {% endif %}
     {% if historical.report and historical.report.total %}
-      <h3>Common headers found in archived deleted messages</h3>
+      <h3>Broad qualities shared by archived spam</h3>
+      <p class="muted small">Includes generic and risky transport, authentication,
+        sender-label and header-presence similarities — not just narrow
+        campaign fingerprints. These are observed historical patterns, not
+        proposed deletion approval.</p>
+      {% if historical.report.observations["items"] %}
+        <div class="table-wrap"><table class="consolidation-table">
+          <thead><tr><th>Observed quality</th><th>Archived matches</th><th>Risk</th></tr></thead>
+          <tbody>{% for item in historical.report.observations["items"][:24] %}
+            <tr><td class="value-cell"><span class="muted small">{{ item.title }} · {{ item.field }}</span>
+              <code>{{ item.value }}</code></td>
+              <td>{{ item.count }}/{{ historical.report.total }}</td>
+              <td><span class="muted small">{{ item.risk }}</span></td></tr>
+          {% endfor %}</tbody></table></div>
+        {% if historical.report.observations.total > 24 %}
+          <p class="muted small">Showing 24 of {{ historical.report.observations.total }}
+            historical observations. Use Header Signature Analysis to
+            compare more qualities with current Junk.</p>
+        {% endif %}
+      {% endif %}
+      <h3>Narrow campaign fingerprints in archived deleted messages</h3>
       <p class="muted small">These are observed matches in historical spam, not
         proof that a candidate is safe for legitimate email. Nothing is
         automatically merged, approved, enabled or deleted.</p>
@@ -112,27 +133,47 @@
   {% endif %}
 </div>
 <div class="panel" id="consolidate-live-evidence">
-  <h2>Compare recent Junk header evidence</h2>
-  <p class="muted">An optional <strong>read-only</strong> scan examines up to 60 recent Junk message
-    headers from each approved Microsoft account. It fetches no bodies and never
+  <h2>Compare recent Junk with archived spam</h2>
+  <p class="muted">An optional <strong>read-only</strong> scan compares up to 60
+    recent Junk headers from each approved Microsoft account <strong>plus up to
+    60 confirmed deleted headers from the encrypted archive</strong>. It fetches no bodies and never
     marks messages read, moves messages, changes rules or deletes mail. Results
     expire from this browser session after 15 minutes; a 60-second scan cooldown applies.</p>
   {% if evidence_error %}<p class="error" role="alert">{{ evidence_error }}</p>{% endif %}
   <form method="post" action="/analyze/headers/discover" class="analyze-toolbar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="return_to" value="consolidate">
-    <button type="submit" class="btn primary">Compare recent Junk headers</button>
+    <button type="submit" class="btn primary">Compare current Junk + archived spam</button>
     <a class="btn small-btn" href="/analyze/headers">More detailed analysis</a>
   </form>
   {% if evidence %}
-    <p class="muted small">{{ evidence.total }} recent Junk headers examined across
-      {{ evidence.scans|length }} connected account(s), {{ evidence.groups|length }}
-      shared campaign hypothesis/hypotheses found.
+    <p class="muted small">{{ evidence.total }} headers compared:
+      {{ evidence.live_sample_count }} current Junk +
+      {{ evidence.archived_sample_count }} archived confirmed deletions;
+      {{ evidence.observations.total }} broad observations and
+      {{ evidence.groups|length }} narrow campaign hypotheses.
       {% if not evidence.policy_verified %}The current root-approved policy
         could not be independently verified, so overlaps are unknown.{% endif %}
     </p>
+    {% if evidence.observations["items"] %}
+      <h3>Broad qualities shared across current and archived spam</h3>
+      <p class="muted small">Showed even when a rule would be risky or the
+        sender domain rotated. The full {{ evidence.observations.total }}
+        observed qualities, matched-message evidence and inactive-draft
+        options are available on <a href="/analyze/headers#all-common-header-qualities">Header Signature Analysis</a>.</p>
+      <div class="table-wrap"><table class="consolidation-table">
+        <thead><tr><th>Observed similarity</th><th>Current Junk</th><th>Older archived spam</th></tr></thead>
+        <tbody>{% for item in evidence.observations["items"][:24] %}
+          <tr><td class="value-cell">
+            <span class="muted small">{{ item.title }} · {{ item.field }}</span>
+            <code>{{ item.value }}</code>
+            <span class="muted small">{{ item.risk }}</span></td>
+            <td>{{ item.current_matches }}</td><td>{{ item.archived_matches }}</td>
+          </tr>{% endfor %}
+        </tbody></table></div>
+    {% endif %}
     {% if evidence.co_matched_rules %}
-      <h3>Active rules matching the same recent Junk emails</h3>
+      <h3>Active rules matching the same sampled emails</h3>
       <div class="table-wrap"><table class="consolidation-table">
         <thead><tr><th>Rule pair</th><th>Shared matches</th></tr></thead>
         <tbody>{% for pair in evidence.co_matched_rules %}
@@ -142,7 +183,7 @@
       </table></div>
     {% endif %}
     {% if evidence.groups %}
-      <h3>Shared headers in recent Junk emails</h3>
+      <h3>Narrow signatures shared by sampled emails</h3>
       <div class="table-wrap"><table class="consolidation-table">
         <thead><tr><th>Header hypothesis</th><th>Matched samples</th><th>Already covered</th></tr></thead>
         <tbody>{% for item in evidence.groups %}
@@ -153,8 +194,9 @@
         {% endfor %}</tbody>
       </table></div>
     {% else %}
-      <p class="muted small">No repeatable campaign fragments were found
-        in the current read-only Junk sample.</p>
+      <p class="muted small">No narrow campaign fingerprint was found.
+        Broad observations above may still show useful repeated header
+        qualities, including connections between old and new domains.</p>
     {% endif %}
   {% else %}
     <p class="muted small">No recent Junk scan is cached. Existing rule-string

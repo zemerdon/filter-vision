@@ -1,23 +1,48 @@
 /* Filter Vision-only presentation settings adapted from Media Vision UI.
- * The unchanged Original/Purple/Purble palettes remain authoritative.
+ * The unchanged Original/Amethyst/Purble palettes remain authoritative.
  * Comfortable defaults preserve existing sizing except saved Rules rows. */
 :root{
   --fv-cell-y:11px;--fv-page-x:30px;--fv-page-top:33px;
   --fv-controls-x:15px;--fv-sidebar-y:10px;--fv-form-gap:16px;
-  --fv-control-height:36px;--fv-small-control-height:30px;--fv-font-size:14px
+  --fv-control-height:36px;--fv-small-control-height:30px;--fv-font-size:14px;
+  --fv-panel-y:20px;--fv-panel-x:20px;--fv-panel-gap:18px;
+  --fv-section-gap:27px;--fv-stack-gap:14px;--fv-inline-gap:12px;
+  --fv-card-y:14px;--fv-card-x:14px;--fv-stat-height:128px;
+  --fv-stat-small-height:104px;--fv-stats-gap:14px;
+  --fv-detail-gap:12px;--fv-form-control-y:10px;--fv-btn-y:7px;
+  --fv-small-btn-y:5px;--fv-page-bottom:45px;--fv-disclosure-gap:14px;
+  --fv-subpanel-y:12px;--fv-subpanel-x:15px;--fv-sidebar-pad:22px;
+  --fv-heading-size:16px;--fv-heading-gap:12px;--fv-topbar-height:52px
 }
 :root[data-fv-density="compact"]{
   --fv-cell-y:7px;--fv-page-x:24px;--fv-page-top:26px;
   --fv-controls-x:12px;--fv-form-gap:12px;
-  --fv-control-height:32px;--fv-small-control-height:29px
+  --fv-control-height:32px;--fv-small-control-height:29px;
+  --fv-sidebar-y:7px;--fv-panel-y:14px;--fv-panel-x:15px;
+  --fv-panel-gap:12px;--fv-section-gap:17px;--fv-stack-gap:10px;
+  --fv-inline-gap:9px;--fv-card-y:10px;--fv-card-x:11px;
+  --fv-stat-height:101px;--fv-stat-small-height:88px;--fv-stats-gap:10px;
+  --fv-detail-gap:9px;--fv-form-control-y:7px;--fv-btn-y:5px;
+  --fv-small-btn-y:4px;--fv-page-bottom:34px;--fv-disclosure-gap:10px;
+  --fv-subpanel-y:9px;--fv-subpanel-x:11px;--fv-sidebar-pad:17px;
+  --fv-heading-size:15px;--fv-heading-gap:9px;--fv-topbar-height:48px
 }
 :root[data-fv-density="ultraCompact"]{
   --fv-cell-y:4px;--fv-page-x:17px;--fv-page-top:19px;
   --fv-controls-x:9px;--fv-form-gap:8px;
-  --fv-control-height:29px;--fv-small-control-height:28px
+  --fv-control-height:29px;--fv-small-control-height:28px;
+  --fv-sidebar-y:4px;--fv-panel-y:9px;--fv-panel-x:11px;
+  --fv-panel-gap:8px;--fv-section-gap:10px;--fv-stack-gap:7px;
+  --fv-inline-gap:6px;--fv-card-y:7px;--fv-card-x:8px;
+  --fv-stat-height:78px;--fv-stat-small-height:70px;--fv-stats-gap:7px;
+  --fv-detail-gap:6px;--fv-form-control-y:5px;--fv-btn-y:3px;
+  --fv-small-btn-y:3px;--fv-page-bottom:24px;--fv-disclosure-gap:7px;
+  --fv-subpanel-y:7px;--fv-subpanel-x:8px;--fv-sidebar-pad:12px;
+  --fv-heading-size:14px;--fv-heading-gap:6px;--fv-topbar-height:44px
 }
 :root[data-fv-font="small"]{--fv-font-size:13px}
 :root[data-fv-font="large"]{--fv-font-size:16px}
+:root[data-fv-sidebar="normal"]{--fv-sidebar-y:10px}
 :root[data-fv-sidebar="compact"]{--fv-sidebar-y:7px}
 :root[data-fv-sidebar="ultraCompact"]{--fv-sidebar-y:4px}
 
@@ -118,5 +143,151 @@ select,textarea{padding-left:calc(var(--fv-controls-x) - 4px);padding-right:calc
   nav a{padding:7px 9px;min-height:40px;display:flex;align-items:center}
   .btn{min-height:40px}
   .btn.small-btn{min-height:38px}
+  .ui-appearance-grid,.ui-spacing-grid{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Consistent density across every Filter Vision page, including nested
+ * disclosure panels, summary cards, toolbar forms and administration menus.
+ * All spacing comes from the SAME three preset tiers. Theme palettes, font
+ * overrides, advanced per-axis custom spacing and protected actions remain
+ * independent. Do not shrink the mobile minimum tap targets. */
+.content{
+  padding-bottom:var(--fv-page-bottom)
+}
+.topbar{
+  min-height:var(--fv-topbar-height);
+  padding-left:var(--fv-page-x);padding-right:var(--fv-page-x)
+}
+.sidebar{padding:var(--fv-sidebar-pad) 14px}
+.logo{padding-bottom:calc(var(--fv-sidebar-pad) + 8px)}
+.sidebar-bottom{padding-top:var(--fv-sidebar-pad)}
+.heading{gap:var(--fv-inline-gap);margin-bottom:var(--fv-section-gap)}
+h2{font-size:var(--fv-heading-size);margin-bottom:var(--fv-heading-gap)}
+.panel{
+  padding:var(--fv-panel-y) var(--fv-panel-x);
+  margin-bottom:var(--fv-panel-gap)
+}
+.stats{gap:var(--fv-stats-gap);margin-bottom:var(--fv-stack-gap)}
+.stats .stat{gap:var(--fv-detail-gap);min-height:var(--fv-stat-height)}
+.activity-stats .stat{min-height:var(--fv-stat-small-height)}
+.columns{gap:var(--fv-stats-gap)}
+.columns .panel{margin-bottom:0}
+.pill{padding:calc(var(--fv-btn-y) * .72) calc(var(--fv-controls-x) * .54)}
+.btn{padding-top:var(--fv-btn-y);padding-bottom:var(--fv-btn-y)}
+.btn.small-btn{padding-top:var(--fv-small-btn-y);padding-bottom:var(--fv-small-btn-y)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]),
+select,textarea{
+  padding-top:var(--fv-form-control-y);
+  padding-bottom:var(--fv-form-control-y)
+}
+.form-grid{gap:var(--fv-form-gap)}
+.form-col,.rule-edit-form,.manual-evaluate-form{gap:var(--fv-form-gap)}
+.rule-edit-actions,.upload-form,.account-actions,.review-accounts,
+.update-actions,.analyze-toolbar,.schedule-form,.service-actions,
+.manual-coverage,.rules-bulk-toolbar,.rules-bulk-buttons,
+.connected-account-pills,.service-stats,.manual-outcome-grid{
+  gap:var(--fv-inline-gap)
+}
+.service-stats{margin-top:var(--fv-stack-gap);margin-bottom:var(--fv-stack-gap)}
+.service-stats>div{
+  padding:var(--fv-card-y) var(--fv-card-x);
+  gap:var(--fv-detail-gap)
+}
+.key-values{gap:var(--fv-detail-gap) var(--fv-inline-gap);margin-bottom:var(--fv-stack-gap)}
+.key-values>div{padding:calc(var(--fv-cell-y) * .55) 0}
+.divider-line{margin:var(--fv-section-gap) 0}
+.schedule-form,.service-actions{
+  margin-top:var(--fv-stack-gap);margin-bottom:var(--fv-section-gap)
+}
+.manual-run-card{
+  padding:var(--fv-card-y) var(--fv-card-x);
+  margin-top:var(--fv-stack-gap)
+}
+.manual-run-form{gap:var(--fv-detail-gap);margin-top:var(--fv-detail-gap)}
+.account-defaults,.account-advanced,
+.review-request-form,.delete-draft-form,.email-preview,.manual-outcome,
+.ui-spacing-control,.updates-changelog-content{
+  padding:var(--fv-subpanel-y) var(--fv-subpanel-x)
+}
+.account-actions form+form{margin-top:var(--fv-detail-gap)}
+.account-actions form{margin-top:calc(var(--fv-detail-gap) * .5)}
+.email-preview{margin-top:var(--fv-detail-gap)}
+.email-preview dl{gap:var(--fv-detail-gap) var(--fv-inline-gap)}
+.email-body{padding:var(--fv-subpanel-y) var(--fv-subpanel-x)}
+.email-expand{margin-top:var(--fv-detail-gap)}
+.email-expand summary{padding:calc(var(--fv-btn-y) * .75) 0}
+.release-notes{margin-top:var(--fv-stack-gap);padding-top:var(--fv-detail-gap)}
+.release-list li{padding:calc(var(--fv-cell-y) * .36) 0}
+.rules-bulk-toolbar{margin-top:var(--fv-detail-gap);margin-bottom:var(--fv-detail-gap)}
+.rules-table .rule-tools{
+  gap:var(--fv-detail-gap);
+  /* Previous fixed 34 px row tools made Ultra Compact look Compact. */
+  min-width:360px
+}
+.rules-table .rule-tools .btn,
+.saved-rules-table .rule-row-edit{
+  min-height:var(--fv-small-control-height);
+  padding-top:var(--fv-small-btn-y);
+  padding-bottom:var(--fv-small-btn-y)
+}
+.rules-table .rule-tool-placeholder{min-height:var(--fv-small-control-height)}
+.coverage-plan{padding:var(--fv-subpanel-y) 0}
+.coverage-plan>summary{gap:var(--fv-inline-gap)}
+.coverage-plan>p{margin:var(--fv-detail-gap) 0}
+.candidate-evidence,
+.single-candidates[open]>summary,
+.activity-section[open]>summary,
+.shared-evidence[open]>summary,
+.manual-evaluation[open]>summary,
+.analyze-upload-alt[open]>summary,
+.coverage-plan[open]>summary{
+  margin-bottom:var(--fv-disclosure-gap)
+}
+.activity-section>summary,.shared-evidence>summary,
+.manual-evaluation>summary,.analyze-upload-alt>summary,
+.single-candidates>summary,.coverage-plan>summary{
+  font-size:var(--fv-heading-size);gap:var(--fv-inline-gap)
+}
+.manual-outcome h3,.manual-run-card h3{margin-bottom:var(--fv-detail-gap)}
+.manual-outcome li{margin-bottom:var(--fv-detail-gap)}
+.manual-results{margin-top:var(--fv-section-gap);padding-top:var(--fv-stack-gap)}
+.manual-coverage strong{font-size:calc(var(--fv-font-size) * 1.8)}
+.updates-changelog-content{margin-top:var(--fv-detail-gap)}
+.ui-appearance-grid{
+  gap:var(--fv-stack-gap);margin-top:var(--fv-stack-gap)
+}
+.ui-appearance-grid>label,.ui-appearance-toggles{gap:var(--fv-detail-gap)}
+.ui-spacing-details{margin-top:var(--fv-section-gap);padding-top:var(--fv-stack-gap)}
+.ui-spacing-details[open]>summary{margin-bottom:var(--fv-detail-gap)}
+.ui-spacing-grid{gap:var(--fv-inline-gap)}
+.ui-spacing-heading{margin-bottom:var(--fv-detail-gap)}
+
+/* Account and Rules mobile cards keep 40px tap targets even in Ultra Compact,
+ * but their otherwise oversized fixed gutters obey the chosen preset. */
+@media(max-width:740px){
+  .account-table tbody,.rules-table tbody{gap:var(--fv-detail-gap)}
+  .account-table tr,.rules-table tr{
+    padding:var(--fv-subpanel-y) var(--fv-subpanel-x)
+  }
+  .account-table td,.rules-table td{padding:var(--fv-cell-y) 0}
+  .saved-rules-table tbody td{padding:var(--fv-cell-y) 0}
+  .rules-table .rule-tools{min-width:0;gap:var(--fv-detail-gap)}
+  .rules-table .rule-tools .btn,
+  .saved-rules-table .rule-row-edit{min-height:40px}
+}
+@media(max-width:680px){
+  .content{
+    padding:var(--fv-page-top) 15px var(--fv-page-bottom)
+  }
+  .panel{
+    padding:max(10px,var(--fv-panel-y)) max(11px,var(--fv-panel-x))
+  }
+  .stats{gap:var(--fv-stats-gap)}
+  .stats .stat{min-height:max(76px,var(--fv-stat-height))}
+  nav a{
+    min-height:40px;padding-top:var(--fv-sidebar-y);
+    padding-bottom:var(--fv-sidebar-y)
+  }
+  .btn,.btn.small-btn{min-height:40px}
   .ui-appearance-grid,.ui-spacing-grid{grid-template-columns:minmax(0,1fr)}
 }

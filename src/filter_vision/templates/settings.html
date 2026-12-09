@@ -27,9 +27,10 @@
         <option value="large">Large</option>
       </select>
     </label>
-    <label for="fv-ui-sidebar">Sidebar spacing
-      <select id="fv-ui-sidebar" aria-label="Sidebar spacing">
-        <option value="normal" selected>Normal</option>
+    <label for="fv-ui-sidebar">Sidebar spacing override
+      <select id="fv-ui-sidebar" aria-label="Sidebar spacing override">
+        <option value="auto" selected>Follow display density</option>
+        <option value="normal">Normal</option>
         <option value="compact">Compact</option>
         <option value="ultraCompact">Ultra Compact</option>
       </select>
@@ -41,7 +42,7 @@
   </div>
   <details class="ui-spacing-details">
     <summary>Spacing &amp; Padding (advanced)</summary>
-    <p class="small muted">Adjust table rows, page margins, button widths and sidebar links separately. Use Preset to follow the selected density.</p>
+    <p class="small muted">Display density synchronizes all pages and sidebar spacing. Changing it also resets advanced spacing sliders to the chosen preset; adjust the sidebar or individual sliders afterwards if you want a custom override.</p>
     <div class="ui-spacing-grid">
       {% for key, label, minimum, maximum in [
         ('table','Table Cell Padding',2,18),

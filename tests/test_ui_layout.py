@@ -20,6 +20,7 @@ def test_settings_expose_media_vision_adapted_options_without_server_writes(clie
         'value="comfortable"', 'value="compact"', 'value="ultraCompact"',
         'id="fv-ui-density"', 'id="fv-ui-font"', 'id="fv-ui-sidebar"',
         'id="fv-ui-borders"', 'id="fv-ui-motion"',
+        'value="auto" selected>Follow display density',
         'id="fv-ui-reset"', 'id="fv-ui-feedback"',
         'Spacing &amp; Padding (advanced)',
     ):
@@ -38,8 +39,8 @@ def test_ui_preferences_assets_on_every_page(client):
                   "/updates", "/settings"):
         response = client.get(route)
         assert response.status_code == 200
-        assert 'href="/static/ui-layout.css?v=1"' in response.text
-        assert 'src="/static/ui-layout.js?v=1" defer' in response.text
+        assert 'href="/static/ui-layout.css?v=2"' in response.text
+        assert 'src="/static/ui-layout.js?v=2" defer' in response.text
         assert 'id="fv-theme-select"' in response.text
     for name, mime in (("ui-layout.css", "text/css"),
                        ("ui-layout.js", "javascript")):
@@ -144,11 +145,16 @@ function run(initial, blocked = false, settings = true) {
 const first=run(null);
 assert.equal(first.attr["data-fv-density"],"comfortable");
 assert.equal(first.attr["data-fv-borders"],"shown");
+assert.equal(first.attr["data-fv-sidebar"],"auto");
+assert.equal(first.elements["fv-spacing-sidebar"].value,10);
 assert.equal(first.elements["fv-spacing-table"].value,11);
 first.elements["fv-ui-density"].value="ultraCompact";
 first.events["fv-ui-density:change"]();
 assert.equal(first.attr["data-fv-density"],"ultraCompact");
 assert.equal(first.elements["fv-spacing-table"].value,4);
+assert.equal(first.attr["data-fv-sidebar"],"auto");
+assert.equal(first.elements["fv-spacing-sidebar"].value,4);
+assert.equal(first.elements["fv-ui-sidebar"].value,"auto");
 assert.equal(JSON.parse(first.store.value).density,"ultraCompact");
 first.elements["fv-ui-font"].value="large";
 first.events["fv-ui-font:change"]();
@@ -156,6 +162,14 @@ assert.equal(first.attr["data-fv-font"],"large");
 first.elements["fv-ui-sidebar"].value="compact";
 first.events["fv-ui-sidebar:change"]();
 assert.equal(first.attr["data-fv-sidebar"],"compact");
+assert.equal(first.elements["fv-spacing-sidebar"].value,7);
+first.elements["fv-ui-density"].value="compact";
+first.events["fv-ui-density:change"]();
+assert.equal(first.attr["data-fv-sidebar"],"auto");
+assert.equal(first.elements["fv-spacing-sidebar"].value,7);
+first.elements["fv-ui-density"].value="ultraCompact";
+first.events["fv-ui-density:change"]();
+assert.equal(first.elements["fv-spacing-sidebar"].value,4);
 first.elements["fv-ui-borders"].checked=false;
 first.events["fv-ui-borders:change"]();
 assert.equal(first.attr["data-fv-borders"],"hidden");
@@ -173,20 +187,39 @@ first.elements["fv-spacing-page"].value=21;
 first.events["page:input"]();
 const restored=run(first.store.value);
 assert.equal(restored.attr["data-fv-density"],"ultraCompact");
+assert.equal(restored.attr["data-fv-sidebar"],"auto");
+assert.equal(restored.elements["fv-spacing-sidebar"].value,4);
 assert.equal(restored.attr["data-fv-font"],"large");
 assert.equal(restored.attr["data-fv-borders"],"hidden");
 assert.equal(restored.props["--fv-page-x"],"21px");
 const nav=run(first.store.value,false,false);
 assert.equal(nav.attr["data-fv-density"],"ultraCompact");
+assert.equal(nav.attr["data-fv-sidebar"],"auto");
 assert.equal(nav.props["--fv-page-x"],"21px");
 const evil=run(JSON.stringify({density:"\" onload=alert(1)",font:"huge",
   sidebar:"unknown",borders:"false",reduceMotion:"true",spacing:{page:999,table:"55"}}));
 assert.equal(evil.attr["data-fv-density"],"comfortable");
 assert.equal(evil.attr["data-fv-font"],"normal");
-assert.equal(evil.attr["data-fv-sidebar"],"normal");
+assert.equal(evil.attr["data-fv-sidebar"],"auto");
 assert.equal(evil.attr["data-fv-borders"],"shown");
 assert.equal(evil.attr["data-fv-motion"],"normal");
 assert.equal(evil.props["--fv-cell-y"],undefined);
+// Deliberate density choice clears earlier advanced slider overrides.
+first.elements["fv-ui-density"].value="compact";
+first.events["fv-ui-density:change"]();
+assert.equal(first.props["--fv-page-x"],undefined);
+assert.equal(first.elements["fv-spacing-page"].value,24);
+assert.equal(first.attr["data-fv-sidebar"],"auto");
+assert.equal(Object.keys(JSON.parse(first.store.value).spacing).length,0);
+first.elements["fv-ui-density"].value="ultraCompact";
+first.events["fv-ui-density:change"]();
+assert.equal(first.elements["fv-spacing-page"].value,17);
+const legacyExplicit=run(JSON.stringify({density:"ultraCompact",sidebar:"compact"}));
+assert.equal(legacyExplicit.attr["data-fv-density"],"ultraCompact");
+assert.equal(legacyExplicit.attr["data-fv-sidebar"],"compact");
+assert.equal(legacyExplicit.elements["fv-spacing-sidebar"].value,7);
+const explicitNormal=run(JSON.stringify({density:"ultraCompact",sidebar:"normal"}));
+assert.equal(explicitNormal.elements["fv-spacing-sidebar"].value,10);
 const blocked=run(null,true);
 blocked.elements["fv-ui-density"].value="compact";
 blocked.events["fv-ui-density:change"]();
@@ -219,3 +252,70 @@ def test_layout_assets_in_exact_release_archive():
                 f"filter-vision/src/filter_vision/static/{name}")
             assert member is not None
             assert member.read() == (STATIC / name).read_bytes()
+
+def test_all_page_sections_follow_distinct_density_tiers():
+    """Every page and complex report should consume shared density tokens."""
+    import re
+    css = (STATIC / "ui-layout.css").read_text()
+    sections = {}
+    for mode in ("comfortable", "compact", "ultraCompact"):
+        marker = (":root{" if mode == "comfortable"
+                  else f':root[data-fv-density="{mode}"]' + "{")
+        assert css.count(marker) == 1
+        block = css.split(marker, 1)[1].split("}", 1)[0]
+        sections[mode] = {
+            key: int(value) for key, value in
+            re.findall(r'(--fv-[\w-]+):([0-9]+)px', block)
+        }
+    targets = (
+        "--fv-panel-y", "--fv-panel-x", "--fv-panel-gap",
+        "--fv-section-gap", "--fv-stat-height", "--fv-stats-gap",
+        "--fv-detail-gap", "--fv-card-y", "--fv-subpanel-y",
+        "--fv-heading-size", "--fv-disclosure-gap", "--fv-sidebar-y",
+        "--fv-form-control-y", "--fv-page-top", "--fv-cell-y",
+        "--fv-control-height", "--fv-small-control-height",
+    )
+    for name in targets:
+        comfortable, compact, ultra = (
+            sections[mode][name] for mode in
+            ("comfortable", "compact", "ultraCompact"))
+        assert comfortable > compact > ultra, name
+    for selector in (
+        ".panel{", ".stats{", ".stats .stat{", ".activity-stats .stat{",
+        ".heading{", ".topbar{", ".sidebar{", ".service-stats>div{",
+        ".manual-run-card{", ".manual-evaluate-form{", ".rules-bulk-toolbar{",
+        ".rules-table .rule-tools .btn,", ".rule-edit-form,",
+        ".email-preview{", ".email-body{", ".coverage-plan{",
+        ".ui-appearance-grid{", ".ui-spacing-grid{",
+        ".updates-changelog-content", ".account-table tr,.rules-table tr{",
+    ):
+        assert selector in css, selector
+    assert ".btn,.btn.small-btn{min-height:40px}" in css
+    assert ".saved-rules-table .rule-row-edit{min-height:40px}" in css
+    assert 'data-fv-sidebar="normal"' in css
+    assert 'data-fv-sidebar="ultraCompact"' in css
+    for filename, selector in (
+        ("header-discovery.css", ".header-discovery-stats .panel"),
+        ("rule-consolidation.css", ".consolidation-stats .panel"),
+    ):
+        feature = (STATIC / filename).read_text()
+        assert selector in feature
+        assert "var(--fv-detail-gap)" in feature
+        assert "var(--fv-stats-gap)" in feature
+        assert "var(--fv-subpanel-y)" in feature
+
+
+def test_all_nested_menus_load_the_current_density_assets(client):
+    paths = (
+        "/", "/accounts", "/analyze", "/analyze/headers", "/rules",
+        "/rules/consolidate", "/activity", "/updates", "/settings",
+    )
+    for route in paths:
+        result = client.get(route)
+        assert result.status_code == 200, route
+        assert 'href="/static/ui-layout.css?v=2"' in result.text, route
+        assert 'src="/static/ui-layout.js?v=2" defer' in result.text, route
+        assert 'data-theme="purble"' in result.text
+    for name in ("ui-layout.css", "ui-layout.js"):
+        response = client.get("/static/"+name)
+        assert response.status_code == 200 and response.content

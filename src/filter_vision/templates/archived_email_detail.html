@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Archived Message{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/archive-browser.css?v=1">{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <p class="eyebrow">ENCRYPTED HISTORY / READ-ONLY</p>
+    <h1>Archived Message</h1>
+    <p class="muted">{{ email.created_at }} · {{ email.account_label }}</p>
+  </div>
+  <a class="btn small-btn" href="/archive">Back to Archived Emails</a>
+</div>
+<div class="panel archive-detail">
+  <h2>{{ email.subject or "(No subject)" }}</h2>
+  <dl class="archive-fields">
+    <dt>From</dt><dd>{{ email.from_display or email.sender or "Unknown" }}</dd>
+    <dt>Archive time</dt><dd>{{ email.created_at }}</dd>
+    <dt>Message date</dt><dd>{{ email.date or "Not supplied" }}</dd>
+    <dt>Account</dt><dd>{{ email.account_label }}</dd>
+    <dt>Triggered rules</dt><dd>{% for rid in email.rule_ids %}<span class="pill">#{{ rid }}</span>{% endfor %}</dd>
+    <dt>Deletion status</dt><dd>{{ "Confirmed deleted" if email.state == "deleted" else "Unconfirmed — verify mailbox independently" }}</dd>
+    <dt>Saved content</dt><dd>{{ "Complete original MIME (bounded to 2 MiB)" if email.complete else "Partial MIME: complete original headers plus a limited message prefix" }}</dd>
+    <dt>Stored source size</dt><dd>{{ "%.1f"|format(email.stored_bytes/1024) }} KiB</dd>
+  </dl>
+</div>
+<div class="panel">
+  <h2>Message text preview</h2>
+  <p class="muted small">Escaped plain text only; no embedded HTML, scripts, attachments, remote images or network requests. This is a preview, not a claim that all MIME parts were rendered.</p>
+  <pre class="archive-text">{{ email.preview.body }}</pre>
+</div>
+<details class="panel archive-headers">
+  <summary>Show original email headers (raw evidence)</summary>
+  <p class="muted small">These headers are displayed as inert escaped text for your own inspection. They include routing, authentication, spam-scoring and any campaign metadata; the entire retained header block is available.</p>
+  <pre class="archive-text">{{ email.header_text }}</pre>
+</details>
+{% endblock %}

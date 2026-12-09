@@ -77,12 +77,13 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 
 | Capability | Available today |
 | --- | --- |
-| **Private WebUI** | Responsive HTTPS console, Original / Amethyst / Purble theme selector (Purble default) and density controls |
+| **Private WebUI** | Responsive HTTPS console, Original / Amethyst / Purble theme selector (Purble default) and consistent Comfortable / Compact / Ultra Compact density controls |
 | **Microsoft OAuth2** | Browser authorization-code + PKCE for Outlook/Hotmail; encrypted token vault |
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
-| **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
+| **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, broad risk-inclusive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
 | **Consolidate Rules** | Inspect duplicate/overlapping rules, historical shared campaign headers from confirmed deleted mail, and optional recent read-only Junk comparisons; no automatic changes |
+| **Archived Emails** | Browse and filter retained matched Junk, inspect original headers and safe text previews, and distinguish full from partial MIME copies |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
 | **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
 | **Analyze candidate workflow** | Save drafts without leaving Analyze; hide saved suggestions; select and save or request approval for multiple new rules together |
@@ -119,7 +120,7 @@ Filter Vision does **not** treat a suspicious message as permission to delete it
 
 ## 🖥️ WebUI
 
-Filter Vision has seven main pages:
+Filter Vision has eight main pages:
 
 | Page | What it shows or does |
 | --- | --- |
@@ -128,12 +129,13 @@ Filter Vision has seven main pages:
 | **Analyze Email** | Read-only scan connected Microsoft Junk folders or upload .eml samples; select emails, manually test headers and wildcards, view matched/missed results and save only inactive supported drafts |
 | **Rules** | Edit, Duplicate, Enable or Disable original and new rules directly; shows effective status only after root-controlled confirmation |
 | **Activity** | Scan and filtering statistics, per-rule effectiveness, readable server time and expandable text-only matched-message details |
+| **Archived Emails** | Search retained matched Junk by sender, account, original rule and date; inspect original headers and safe text-only previews |
 | **Updates** | Check for updates, Update when newer stable exists, and expand Changelog on demand |
 | **Settings** | Timer status, scan interval, Activity display length and cleaner Start/Stop/Restart with a clearly separated Run Now confirmation |
 
 The current .eml analyzer accepts **up to 20 files**, **2 MiB per file**, **10 MiB total**; it does not automatically activate filtering.
 
-**History and privacy:** Activity defaults to the newest 50 records, configurable to 25–500, and shows readable times in the **server's actual timezone**. Lifetime totals include older aggregate audit records, but per-rule email attribution and expandable encrypted message previews are available **only for future matches logged since v0.2.4**; email previously deleted cannot be reconstructed. The preview retains only bounded safe text, not attachments, scripts or raw HTML. Searchable history, exports and retention controls remain planned.
+**History and privacy:** Activity defaults to the newest 50 records, configurable to 25–500, and shows readable times in the **server's actual timezone**. Lifetime totals include older aggregate audit records, but per-rule email attribution and expandable encrypted message previews are available **only for future matches logged since v0.2.4**; email previously deleted cannot be reconstructed. The preview retains only bounded safe text, not attachments, scripts or raw HTML. Archived Emails provides a separate searchable browser for retained matched Junk; archive export and configurable retention controls remain planned.
 
 ## Read-only Junk analysis and manual evaluation
 
@@ -161,11 +163,21 @@ The **2 GiB rolling archive** stores authenticated encrypted copies of approved-
 
 **Recovery note:** the existing **64 MiB** operational-state recovery archive does **not** include the up-to-2-GiB email archive. Retain the already-encrypted archive directory with its corresponding `activity.key` separately to preserve it through LXC disaster recovery.
 
+## New in v0.2.17 — Archived Emails and broader cross-time analysis
+
+- **Archived Emails** provides a read-only, paginated browser for the encrypted rolling archive, with sender, account, original matched-rule and date filters, original headers, safe text previews and Full/Partial MIME status.
+- **Header Signature Analysis** compares up to 120 current Junk headers with up to 60 retained, confirmed deleted-message headers. It distinguishes current and historical matches and surfaces broad shared header qualities even when the sender domain rotates. The conservative narrow signature detector remains separate.
+- Broad observations include shared header values, transport/authentication characteristics and sender subdomain labels. High-risk findings are visible for review; where the existing matcher can reproduce an observation, an inactive raw-header draft is available. Legitimate control matches are warnings, not evidence of safe deletion. Root approval remains separate.
+- **Consolidate Rules** includes archived-only and cross-time evidence. It does not automatically merge or activate rules.
+- Comfortable, Compact and Ultra Compact spacing now applies consistently across menus, panels and report cards. Explicit sidebar and advanced spacing overrides remain available.
+
+Only previously approved rule-matched Junk is archived before deletion; unmatched Junk is sampled read-only and not permanently stored. The standard operational-state backup still excludes the separate rolling archive.
+
 ## Header Signature Analysis (v0.2.14)
 
 Open **Analyze Email → Header Signature Analysis** to compare up to **60 recent Junk message headers per approved connected Microsoft account** (120 total) without fetching bodies or marking messages read. The screen groups repeating named-header and legacy-compatible raw-header fragments, shows which sampled messages matched, counts by account, and reports overlaps with root-verified currently active rules. It is a sampled Junk review, **not** a measure of legitimate-mail false-positive precision.
 
-Optionally upload **1–8 legitimate .eml controls** (maximum 2 MiB each / 10 MiB total) to discover whether a proposed matcher also appears in known legitimate messages. Such candidates cannot be saved from this screen. Evidence lasts 15 minutes in browser-bound server memory; repeat IMAP scans are rate-limited. The page can save a selected candidate as an **inactive, unapproved draft only**; enabling requires the separate protected read-only preview and root approval. Never enable a broad signature solely because it matches many suspicious emails.
+Optionally upload **1–8 legitimate .eml controls** (maximum 2 MiB each / 10 MiB total) to discover whether a proposed matcher also appears in known legitimate messages. Control matches are displayed as warnings for broad observations; supported literal raw-header observations can be saved as disabled drafts, never automatically activated. Evidence lasts 15 minutes in browser-bound server memory; repeat IMAP scans are rate-limited. The page can save a selected candidate as an **inactive, unapproved draft only**; enabling requires the separate protected read-only preview and root approval. Never enable a broad signature solely because it matches many suspicious emails.
 
 **Consolidate Rules** on the Rules page is separate: it reads existing rule definitions and identifies exact duplicates or constrained syntactic overlap; it never merges, disables or deletes any rule. **Delete selected** can remove an owner-selected active *custom* rule through the root-controlled approval retirement path; the original imported 22 signatures remain recoverable and cannot be physically deleted.
 

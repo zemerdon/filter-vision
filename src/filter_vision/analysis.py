@@ -514,7 +514,12 @@ def validate_rule(kind: str, field: str, value: str) -> str:
     }
     value = value.strip()
     if kind == "custom_raw_header":
-        if (field != "All raw headers" or not 8 <= len(value) <= 255
+        # A short, explicitly delimited From-domain label such as @qaz.
+        # is supported for REVIEW-ONLY broad drafts. Root approval and a
+        # separate read-only preview are still mandatory before deletion.
+        domain_label = bool(re.fullmatch(r"@[a-z0-9-]{2,4}\.", value, re.I))
+        if (field != "All raw headers" or not (
+                8 <= len(value) <= 255 or domain_label)
                 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
             raise ValueError("Invalid legacy-compatible raw-header signature")
         return value

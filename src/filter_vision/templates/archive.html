@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}Archived Emails{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="/static/archive-browser.css?v=1">{% endblock %}
+{% block content %}
+<div class="heading">
+  <div>
+    <p class="eyebrow">SPAM EVIDENCE / ENCRYPTED HISTORY</p>
+    <h1>Archived Emails</h1>
+    <p class="muted">Browse encrypted copies retained before approved-rule Junk deletion. Read-only; no mailbox access or rule changes.</p>
+  </div>
+  <a class="btn small-btn" href="/rules/consolidate">Consolidate Rules</a>
+</div>
+{% if error %}
+  <div class="error" role="alert">{{ error }}</div>
+{% endif %}
+{% if archive %}
+<div class="stats archive-stats">
+  <div class="panel stat"><span>ARCHIVED COPIES</span><strong>{{ archive.stats.count }}</strong></div>
+  <div class="panel stat"><span>ENCRYPTED SPACE USED</span><strong>{{ "%.2f"|format(archive.stats.bytes / 1048576) }} MiB</strong></div>
+  <div class="panel stat"><span>ROLLING STORAGE LIMIT</span><strong>2 GiB</strong></div>
+  <div class="panel stat"><span>RECORDS EXAMINED THIS BATCH</span><strong>{{ archive.searched }}</strong></div>
+</div>
+<div class="panel">
+  <h2>Find archived emails</h2>
+  <form action="/archive" method="get" class="archive-filters">
+    <label>Account
+      <select name="account">
+        <option value="" {% if not archive.filters.account %}selected{% endif %}>Both accounts</option>
+        <option value="1" {% if archive.filters.account == "1" %}selected{% endif %}>Account 1</option>
+        <option value="2" {% if archive.filters.account == "2" %}selected{% endif %}>Account 2</option>
+      </select>
+    </label>
+    <label>Sender / address
+      <input type="search" name="sender" maxlength="90" value="{{ archive.filters.sender }}" placeholder="Search address or display name">
+    </label>
+    <label>Matched rule ID
+      <input type="number" name="rule" min="1" max="9223372036854775807" value="{{ archive.filters.rule_text or '' }}" placeholder="Any rule">
+    </label>
+    <label>Archived from (UTC)
+      <input type="date" name="date_from" value="{{ archive.filters.date_from }}">
+    </label>
+    <label>Archived to (UTC)
+      <input type="date" name="date_to" value="{{ archive.filters.date_to }}">
+    </label>
+    <div class="archive-filter-actions">
+      <button class="btn primary" type="submit">Search this history</button>
+      <a class="btn small-btn" href="/archive">Clear</a>
+    </div>
+  </form>
+  <p class="muted small">Search is deliberately bounded: up to 160 encrypted records and 24 MiB inspected per batch, showing up to 50 matching emails. Use “Search older archived emails” to continue. Filtering is against the retained archive, not against deleted emails whose copies have already been evicted.</p>
+</div>
+<div class="panel">
+  <h2>Retained email copies <span class="pill">{{ archive.rows|length }} shown</span></h2>
+  {% if archive.rows %}
+  <div class="table-wrap">
+    <table class="archive-table">
+      <thead><tr><th>Archived (UTC)</th><th>Sender / subject</th><th>Account</th><th>Triggered rules</th><th>Archive</th><th>View</th></tr></thead>
+      <tbody>
+        {% for row in archive.rows %}
+        <tr>
+          <td class="mono">{{ row.created_at }}</td>
+          <td class="archive-summary">
+            <strong>{{ row.subject or "(No subject)" }}</strong>
+            <span class="muted small">{{ row.from_display or row.sender or "Unknown sender" }}</span>
+          </td>
+          <td>{{ row.account_label }}</td>
+          <td>
+            {% for id in row.rule_ids %}<span class="pill">#{{ id }}</span>{% endfor %}
+          </td>
+          <td><span class="pill">{{ "Full MIME" if row.complete else "Partial MIME" }}</span>
+            <span class="small muted">{{ "%.1f"|format(row.stored_bytes/1024) }} KiB</span>
+            <span class="small muted">{{ "Confirmed deleted" if row.state == "deleted" else "Unconfirmed action" }}</span>
+          </td>
+          <td><a class="btn small-btn" href="/archive/{{ row.id }}">Inspect</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+    <p class="empty">No archived messages matched in this batch. {% if archive.stats.count == 0 %}The encrypted archive will fill as the approved cleaner processes future matched Junk.{% else %}Try clearing filters or search older archived batches.{% endif %}</p>
+  {% endif %}
+  {% if archive.has_more and next_query %}
+    <p class="archive-more"><a class="btn small-btn" href="/archive?{{ next_query }}">Search older archived emails</a></p>
+  {% endif %}
+  {% if archive.has_more %}
+    <p class="muted small">More encrypted records exist. These numbers describe the current batch, not the whole history.</p>
+  {% endif %}
+</div>
+<div class="info">
+  <strong>Privacy:</strong> The archive is encrypted at rest and capped at 2 GiB. This browser displays only escaped headers and a bounded text-only preview; it never renders remote images, HTML content, scripts, attachments or links. The standard 64 MiB state backup does not contain the separate 2 GiB archive.
+</div>
+{% endif %}
+{% endblock %}
