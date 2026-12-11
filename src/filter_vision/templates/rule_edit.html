@@ -29,7 +29,7 @@
     The original imported signatures remain recoverable. No confirmation boxes.
   {% endif %}
 </div>
-{% if rule.kind in ["click_destination", "raw_header_contains", "legacy_raw_header", "custom_raw_header"] %}
+{% if rule.kind in ["click_destination", "raw_header_contains", "legacy_raw_header", "custom_raw_header", "combined"] %}
 <p class="click-draft-warning" role="note">
   This rule can match messages in the two approved Junk folders. When activated,
   matching messages may be permanently deleted by a scheduled scan.
@@ -52,12 +52,13 @@
       </select>
     </label>
     <label for="rule-value">Matching value
-      <input id="rule-value" type="text" name="value" value="{{ rule.pattern }}" maxlength="255"
+      <input id="rule-value" type="text" name="value" value="{{ rule.pattern }}" maxlength="1024"
              autocomplete="off" spellcheck="false" required>
     </label>
     <p class="muted small">
       Specific sender addresses and headers are safer than broad subject or domain conditions.
       Header signatures and link-host rules are checked automatically on enable.
+      Combined conditions use a flat JSON array with 2–4 kind, field and pattern objects; choose AND or OR above.
     </p>
     <div class="rule-edit-actions">
       <button type="submit" class="btn primary">{{ "Save proposed change" if proposal else "Save" }}</button>

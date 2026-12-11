@@ -12,11 +12,68 @@
   <a class="btn small-btn" href="/rules">Back to Rules</a>
 </div>
 <div class="info">
-  <strong>Review only:</strong> This compares saved rule definitions, not actual emails.
+  <strong>Review only:</strong> This compares saved definitions and bounded actual email evidence.
   Similar text is <strong>not</strong> proof that rules can safely be combined.
-  No rule is enabled, disabled, changed, removed or approved by this report.
+  No existing rule is enabled, disabled, changed, removed or approved by this report. Explicitly saving a candidate creates only an inactive draft.
   Nothing is fetched from Microsoft or written to the mailbox.
 </div>
+{% if intelligence_issue %}<p class="error" role="alert">{{ intelligence_issue }}</p>{% endif %}
+{% if intelligence %}
+<div class="panel" id="campaign-intelligence">
+  <h2>Campaign intelligence and replacement review</h2>
+  <p class="muted">{{ intelligence.total - intelligence.retained_count }} recent confirmed archived messages, {{ intelligence.complete }} complete MIME;
+    {{ intelligence.retained_count }} retained unmatched header samples (not confirmed spam).
+    {{ intelligence.archive_count }} archive entries; {{ intelligence.retention_stats.count }} retained unmatched entries.
+    Maximum 20 from each store per review, 24 MiB archived + 8 MiB unmatched read budgets.
+    No legitimate controls tested. Candidate matches do not establish safe replacement or future coverage.
+    Link destinations are parsed locally, never contacted. Partial MIME is unknown for body rules.</p>
+  <div class="consolidation-stats">
+    <div class="panel"><span class="muted small">Current rules matching sample</span><strong>{{ intelligence.existing if intelligence.verified else "Unknown" }}</strong></div>
+    <div class="panel"><span class="muted small">Header-only plan</span><strong>{{ intelligence.header_plan["items"]|length }} conditions</strong><span>{{ intelligence.header_plan.count }}/{{ intelligence.total }} · {{ "Exact within candidates" if intelligence.header_plan.exact else "Heuristic" }}</span></div>
+    <div class="panel"><span class="muted small">Header + link plan</span><strong>{{ intelligence.mime_plan["items"]|length }} conditions</strong><span>{{ intelligence.mime_plan.count }}/{{ intelligence.total }} · {{ "Exact within candidates" if intelligence.mime_plan.exact else "Heuristic" }}</span></div>
+  </div>
+  {% if intelligence.truncated %}<p class="muted">Candidate budget reached; results are not exhaustive.</p>{% endif %}
+  {% if not intelligence.verified %}<p class="error">Protected current rule scopes unavailable; replacement claims are unknown.</p>{% endif %}
+  {% if intelligence.original_unknown %}<p class="muted">Some current rule evaluations are unknown on {{ intelligence.original_unknown }} samples; {{ intelligence.uncovered_unknown }} have no confirmed current match and are excluded from known-uncovered estimates.</p>{% endif %}
+  {% for plan, label in [(intelligence.header_plan,"Header-only plan"),(intelligence.mime_plan,"Header + link plan")] %}
+  <details><summary>{{ label }} · {{ plan["items"]|length }} conditions</summary>
+    <p class="muted small">{{ plan.count }}/{{ plan.total }} proven sample matches{% if plan.unknown %}; {{ plan.unknown }} additional samples untested{% endif %}. Unknowns are not counted as coverage.</p>
+    <ul>{% for row in plan["items"] %}<li><code>{{ row.field }}: {{ row.value }}</code> · {{ row.count }} matches{% if row.unknown %} · {{ row.unknown }} unknown{% endif %}</li>{% endfor %}</ul>
+  </details>{% endfor %}
+  <h3>Cross-rule bridges</h3>
+  <p class="muted small">A shared condition may bridge rules that never trigger together. Fully covered means every observed match of that existing rule is included; account scopes and legitimate mail still require review.</p>
+  {% if intelligence.bridges %}
+  <div class="table-wrap"><table class="consolidation-table"><thead><tr><th>Candidate</th><th>Sample coverage</th><th>Existing rule IDs</th><th>Fully covered / additional matches</th><th>Review</th></tr></thead>
+  <tbody>{% for row in intelligence.bridges[:40] %}<tr>
+    <td class="value-cell"><span class="muted small">{{ row.field }} · {{ row.kind }}</span><code>{{ row.value }}</code></td>
+    <td>{{ row.count }}/{{ intelligence.total }} · {{ row.domains }} domains{% if row.unknown %} · {{ row.unknown }} unknown{% endif %}
+    <details><summary>Matched emails</summary><ul>{% for i in row.indices %}<li>{{ intelligence.samples[i].sender }} · {{ intelligence.samples[i].subject }} · {{ intelligence.samples[i].source|replace("_"," ") }}</li>{% endfor %}</ul></details></td>
+    <td>{% for id in row.rules %}<a href="/rules/{{ id }}/edit">#{{ id }}</a> {% endfor %}</td>
+    <td>{% for id in row.replacement_ids %}#{{ id }} {% endfor %} / {{ row.additional if row.additional is not none else "Unknown" }}
+    <details><summary>Coverage differences</summary><ul>{% for miss in row.missed_by_rule %}<li>#{{ miss.id }}: {{ miss.count }} existing hits not reproduced; {{ miss.unknown }} original evaluations unknown</li>{% endfor %}</ul>{{ row.archived }} archived · {{ row.retained }} retained · {{ row.current }} current</details></td>
+    <td>{% if row.saved %}Already saved{% else %}<form method="post" action="/rules/consolidate/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ row.token }}"><button class="btn small-btn">Save disabled draft</button></form>{% endif %}</td>
+  </tr>{% endfor %}</tbody></table></div>
+  {% if intelligence.bridges|length > 40 %}<p class="muted">First 40 bridges; remaining alternatives below.</p>{% endif %}
+  {% else %}<p class="muted">No cross-rule bridges in this bounded sample.</p>{% endif %}
+  <details><summary>Candidate alternatives grouped by sample coverage ({{ intelligence.groups|length }} groups)</summary>
+  {% for group in intelligence.groups %}<details><summary>{{ group[0].count }} matches · {{ group|length }} alternative(s) · {{ group[0].unknown }} unknown</summary>
+  <ul>{% for row in group %}<li><code>{{ row.field }}: {{ row.value }}</code>{% if row.saved %} · Already saved{% else %}<form method="post" action="/rules/consolidate/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ row.token }}"><button class="btn small-btn">Save disabled draft</button></form>{% endif %}</li>{% endfor %}</ul>
+  </details>{% endfor %}</details>
+  <details><summary>Combined AND / OR condition experiments</summary>
+    <p class="muted small">Exact sample replay of typed AND/OR rules. Saving creates an inactive draft; body-dependent combinations require complete MIME and separate approval.</p>
+    {% for combo in intelligence.combinations %}<div><p>{{ combo.count }} matches · {% for row in combo.conditions %}<code>{{ row.field }}: {{ row.value }}</code>{% if not loop.last %} {{ combo.operator }} {% endif %}{% endfor %}</p>
+    {% if combo.candidate.saved %}Already saved{% else %}<form method="post" action="/rules/consolidate/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ combo.candidate.token }}"><button class="btn small-btn">Save combined disabled draft</button></form>{% endif %}</div>{% endfor %}
+  </details>
+  <details><summary>Historical rule activity (up to {{ intelligence.lifetime_limit }} confirmed deletions)</summary>
+    <p class="muted small">Original recorded rule IDs, which may have since changed. Not an estimate of current filtering performance.</p>
+    {% for row in intelligence.lifetime %}<span class="pill">#{{ row.id }} · {{ row.count }} hits</span> {% endfor %}
+  </details>
+  <details><summary>Multi-signal campaign hypotheses ({{ intelligence.cluster_total }})</summary>
+  <p class="muted small">At least two different signal families coincide. Templates are descriptive only, not executable conditions. {% if intelligence.cluster_limited %}Signal budget reached.{% endif %}</p>
+  {% for group in intelligence.clusters %}<p>{{ group.count }} emails · {% for label,value in group.signals %}{{ label }}: <code>{{ value }}</code>{% if not loop.last %} AND {% endif %}{% endfor %}</p>{% endfor %}
+  </details>
+</div>
+{% endif %}
 <div class="panel" id="consolidate-mail-evidence">
   <h2>Historical email evidence <span class="pill">2 GB rolling archive</span></h2>
   <p><a class="btn small-btn" href="/archive">Browse archived emails</a></p>
@@ -144,6 +201,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <input type="hidden" name="return_to" value="consolidate">
     <button type="submit" class="btn primary">Compare current Junk + archived spam</button>
+    <label><input type="checkbox" name="retain_unmatched" value="yes" checked> Retain unmatched Junk headers locally</label>
     <a class="btn small-btn" href="/analyze/headers">More detailed analysis</a>
   </form>
   {% if evidence %}
@@ -172,13 +230,31 @@
           </tr>{% endfor %}
         </tbody></table></div>
     {% endif %}
+    {% if evidence.rule_coverage %}
+      <details class="panel">
+        <summary>Per-rule sampled coverage ({{ evidence.rule_coverage|length }} active header rules)</summary>
+        <p class="muted small">Unique means no other currently active header rule matched that sample on its account.
+          Body-only rules are not evaluated. A zero count is not proof a rule is obsolete.</p>
+        <div class="table-wrap"><table class="consolidation-table">
+          <thead><tr><th>Rule</th><th>Matches / eligible</th><th>Unique</th><th>Current</th><th>Archived</th></tr></thead>
+          <tbody>{% for row in evidence.rule_coverage %}
+            <tr><td><a href="/rules/{{ row.rule_id }}/edit">#{{ row.rule_id }}</a></td>
+              <td>{{ row.matched }}/{{ row.eligible }}</td><td>{{ row.unique }}</td>
+              <td>{{ row.current }}</td><td>{{ row.archived }}</td></tr>
+          {% endfor %}</tbody></table></div>
+      </details>
+    {% endif %}
     {% if evidence.co_matched_rules %}
       <h3>Active rules matching the same sampled emails</h3>
+      <p class="muted small">Exclusive counts show sampled coverage unique to each rule within this pair.
+        Counts respect current approved account scopes and exclude body-only rules; zero exclusive matches in a sample does not prove redundancy.</p>
       <div class="table-wrap"><table class="consolidation-table">
-        <thead><tr><th>Rule pair</th><th>Shared matches</th></tr></thead>
+        <thead><tr><th>Rule pair</th><th>Shared matches</th><th>First rule only</th><th>Second rule only</th><th>Combined coverage</th></tr></thead>
         <tbody>{% for pair in evidence.co_matched_rules %}
           <tr><td>{% for rid in pair.rule_ids %}<a href="/rules/{{ rid }}/edit">#{{ rid }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</td>
-            <td>{{ pair.count }}/{{ evidence.total }}</td></tr>
+            <td>{{ pair.count }}/{{ evidence.total }}</td>
+            <td>{{ pair.left_only }}</td><td>{{ pair.right_only }}</td>
+            <td>{{ pair.union_count }}/{{ evidence.total }}</td></tr>
         {% endfor %}</tbody>
       </table></div>
     {% endif %}

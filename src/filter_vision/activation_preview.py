@@ -9,7 +9,7 @@ import imaplib
 import re
 
 from .junk_browse import _connect, _close, _headers, BrowseError
-from .live_matching import bounded_full_message, matches, MatchError
+from .live_matching import bounded_full_message, matches, MatchError, needs_body
 from .oauth import access_token_for, OAuthError
 from .rule_activation import SUPPORTED
 from .analysis import validate_rule
@@ -66,7 +66,7 @@ def preview_rule(store, rule: dict, account_ids: list[int], vault,
             for uid in subset:
                 header = _headers(uid, connection)
                 body = None
-                if rule["kind"] == "click_destination":
+                if needs_body(rule):
                     body = bounded_full_message(connection, uid)
                     if body is None:
                         oversized += 1
@@ -128,7 +128,7 @@ def preview_rules(store, rules: list[dict], account_ids: list[int], vault,
                 account_ids)}
     if set(accounts) != set(account_ids):
         raise ApprovalPreviewError("Selected account no longer exists")
-    need_body = any(rule["kind"] == "click_destination" for rule in rules)
+    need_body = any(needs_body(rule) for rule in rules)
     results = []
     for account_id in account_ids:
         account = accounts[account_id]

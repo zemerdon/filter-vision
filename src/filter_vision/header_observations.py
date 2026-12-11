@@ -93,15 +93,19 @@ def analyze_observations(samples, known=None):
     support = defaultdict(set)
     max_field_limit_hit = 0
     max_token_limit_hit = 0
+    raw_texts = []
     for idx, sample in enumerate(samples):
         header = sample["header"]
         if not isinstance(header, bytes) or not 0 < len(header) <= MAX_HEADER_TEXT:
             raise ValueError("Header observation bytes outside budget")
         fields = _unfold_fields(header)
+        # Same normalization as legacy_matches, cached for full-sample replay.
+        raw_texts.append(header.decode("utf-8", "replace").lower())
         if len(fields) >= MAX_PER_MESSAGE_FIELDS:
             max_field_limit_hit += 1
         seen = set()
         token_budget = MAX_PER_MESSAGE_TOKENS
+        token_limit_hit = False
         for field, value in fields:
             seen.add(("field_present", field, field))
             if not value:
@@ -112,7 +116,7 @@ def analyze_observations(samples, known=None):
                 seen.add(("exact_value", field, value.casefold()))
             available = TOKEN.findall(value)
             if len(available) > token_budget:
-                max_token_limit_hit += 1
+                token_limit_hit = True
             for token in available[:token_budget]:
                 token = token.strip("._:/+-").casefold()
                 if 6 <= len(token) <= 100:
@@ -122,6 +126,7 @@ def analyze_observations(samples, known=None):
                 # Still inspect all eligible field names and short exact
                 # values; skip further token expansion after budget.
                 continue
+        max_token_limit_hit += int(token_limit_hit)
         domain = _sender_domain(fields)
         if domain:
             labels = domain.split(".")
@@ -139,13 +144,26 @@ def analyze_observations(samples, known=None):
         if len(indices) >= 2
     ]
     priority = {"sender_pattern": 0, "exact_value": 1, "token": 2, "field_present": 3}
+    archived = {i for i, s in enumerate(samples) if s.get("source") == "archived"}
     ranked.sort(key=lambda x: (
-        priority[x[0][0]], -len(x[1]), -len(x[0][2]), x[0][1], x[0][2]))
+        priority[x[0][0]],
+        not (x[1] & archived and x[1] - archived),
+        -len(x[1]), -len(x[0][2]), x[0][1], x[0][2]))
+    # Guarantee every observed category a share of the bounded report.
+    # Fill spare slots by the original ranking; risk does not remove rows.
+    quota = MAX_OBSERVATIONS // len(CATEGORIES)
+    selected = set()
+    for kind in CATEGORIES:
+        selected.update(k for k,_ in [r for r in ranked if r[0][0]==kind][:quota])
+    for key,_ in ranked:
+        if len(selected)>=MAX_OBSERVATIONS:break
+        selected.add(key)
     results = []
-    for (kind, field, value), idxs in ranked[:MAX_OBSERVATIONS]:
+    for (kind, field, value), idxs in (r for r in ranked if r[0] in selected):
         # The installed custom raw matcher allows broad arbitrary literals,
         # but the minimum 8 chars and user approval remain unchanged.
         can_save = False
+        replay_indices = None
         draft_kind, draft_field, draft_value = None, None, None
         if kind in ("exact_value", "token", "sender_pattern") and (
                 8 <= len(value) <= 150 or kind == "sender_pattern"):
@@ -158,11 +176,14 @@ def analyze_observations(samples, known=None):
                 validate_rule("custom_raw_header", "All raw headers", candidate_value)
                 rule = {"kind": "custom_raw_header",
                         "field": "All raw headers", "pattern": candidate_value}
-                real = [i for i in idxs if matches(rule, samples[i]["header"])]
+                real = [i for i in idxs if candidate_value.lower() in raw_texts[i]]
                 # Only offer an actionable draft when actual raw-header
                 # substring matching covers the demonstrated samples.
                 if len(real) >= 2 and len(real) == len(idxs):
                     can_save = True
+                    # Exact legacy literal semantics across all sampled headers.
+                    needle = candidate_value.lower()
+                    replay_indices = [i for i, text in enumerate(raw_texts) if needle in text]
                     draft_kind, draft_field, draft_value = (
                         "custom_raw_header", "All raw headers", candidate_value)
             except (MatchError, ValueError, TypeError):
@@ -173,6 +194,8 @@ def analyze_observations(samples, known=None):
             "category": kind, "title": CATEGORIES[kind],
             "field": field, "value": value[:MAX_VALUE_DISPLAY],
             "count": len(idxs), "matched_indices": sorted(idxs)[:180],
+            "draft_match_count": len(replay_indices) if replay_indices is not None else None,
+            "draft_extra_indices": sorted(set(replay_indices) - idxs) if replay_indices is not None else [],
             "current_matches": sum(
                 samples[i].get("source") != "archived" for i in idxs),
             "archived_matches": sum(
@@ -187,6 +210,13 @@ def analyze_observations(samples, known=None):
             "support": ("Exact raw-header substring" if can_save
                         else "Observation only; no proven available matcher"),
         })
+    coverage_groups = defaultdict(list)
+    for row in results:
+        key = tuple(sorted(set(row["matched_indices"]) | set(row["draft_extra_indices"])))
+        coverage_groups[key].append(row)
+    for group in coverage_groups.values():
+        for row in group:
+            row["coverage_alternatives"] = len(group)
     kinds = {
         key: sum(r["category"] == key for r in results)
         for key in CATEGORIES
@@ -197,4 +227,5 @@ def analyze_observations(samples, known=None):
         "field_budget_hit_samples": max_field_limit_hit,
         "token_budget_hit_samples": max_token_limit_hit,
         "categories": kinds, "limit": MAX_OBSERVATIONS,
+        "coverage_groups": len(coverage_groups),
     }

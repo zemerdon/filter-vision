@@ -88,6 +88,7 @@ def historical_report(store) -> dict:
             "evidence": inspected["raw_header_evidence"],
             "account_id": row["account_id"],
             "account_label": f"Account #{row['account_id']}",
+            "source": "archived",
             "sender": inspected["sender"][:150],
             "subject": inspected["subject"][:160],
         })

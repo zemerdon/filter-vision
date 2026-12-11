@@ -62,6 +62,12 @@ def test_encrypted_email_history_creates_real_historical_pattern_report(
     assert "4" in result.text
     assert "campaign-sentinel-2026-stable" in result.text
     assert "4/4" in result.text
+    from filter_vision.historical_evidence import historical_report
+    report = historical_report(store)["report"]
+    assert report["archived_sample_count"] == 4
+    assert report["live_sample_count"] == 0
+    assert all(x["current_matches"] == 0 for x in report["observations"]["items"])
+
     assert "Originally matched rule IDs" in result.text
     assert "#20" in result.text and "#21" in result.text
     assert "Synthetic private body not for UI" not in result.text

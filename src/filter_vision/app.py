@@ -811,7 +811,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.post("/analyze/headers/discover", response_class=HTMLResponse)
     def discover_header_signatures(request: Request, csrf: str = Form(""),
-                                   return_to: str = Form("")):
+                                   return_to: str = Form(""), retain_unmatched: str = Form("")):
         sess, denial = guard(request)
         if denial:
             return denial
@@ -844,6 +844,15 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     group, metadata = scan_headers(account, token)
                     samples.extend(group)
                     stats.append(metadata)
+                retention = None
+                if retain_unmatched == "yes":
+                    from .header_discovery import _active_policy
+                    from .junk_evidence import retain
+                    verified, active = _active_policy(store, sorted({s["account_id"] for s in samples}))
+                    try:
+                        retention = retain(store, samples, active if verified else None)
+                    except (ArchiveError, OSError, ValueError, TypeError):
+                        retention = {"error": "Local unmatched evidence could not be retained; mailbox unchanged."}
                 # Join bounded archived confirmed deletions with CURRENT
                 # Junk to detect campaigns whose sender domains changed.
                 # Only read-only archived headers, never bodies or pending
@@ -855,6 +864,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 if not samples:
                     raise DiscoveryError("No readable Junk or archived headers available")
                 report = analyze_samples(samples, store, stats)
+                report["retention"] = retention
             except (DiscoveryError, OAuthError, BrowseError, ArchiveError, ValueError, OSError):
                 return scan_error(
                     "Read-only header discovery failed or Junk had no readable "
@@ -925,6 +935,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             candidate = next(
                 (item for item in report.get("observations", {}).get("items", [])
                  if item["token"] == token and item.get("can_save")), None)
+        if candidate is None:
+            candidate = next((item for item in (report.get("campaign") or {}).get("rows",[])
+                              if item["token"] == token),None)
         if candidate is None:
             return header_discovery_page(
                 request, sess, error="Unknown or expired candidate", status=409)
@@ -1410,6 +1423,13 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
             historical = None
             archive_issue = "Encrypted archive cannot be safely read. " \
                             "No historical rule evidence is being inferred."
+        from .campaign_intelligence import archive_report
+        intelligence_issue = ""
+        try:
+            intelligence = archive_report(store)
+        except (ArchiveError, ValueError, TypeError, OSError, RecursionError):
+            intelligence = None
+            intelligence_issue = "Campaign evidence could not be evaluated safely. Existing rule and historical reports remain separate."
         evidence_error = {
             "accounts": "No approved connected Microsoft Junk account is available.",
             "cooldown": "Another header scan is in progress, or the 60-second "
@@ -1421,8 +1441,30 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                       sess=sess, report=report,
                       evidence=app.state.header_discovery.get(sess["csrf"]),
                       historical=historical, archive_issue=archive_issue,
+                      intelligence=intelligence,intelligence_issue=intelligence_issue,
                       stored_action_counts=stored_action_counts,
                       evidence_error=evidence_error)
+
+    @app.post("/rules/consolidate/draft", response_class=HTMLResponse)
+    def save_consolidation_draft(request: Request, csrf: str = Form(""), token: str = Form("")):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess, csrf):
+            return invalid_csrf()
+        from .campaign_intelligence import archive_report
+        try:
+            intelligence = archive_report(store)
+            choices = (intelligence or {}).get("rows", []) + [
+                c["candidate"] for c in (intelligence or {}).get("combinations",[])]
+            candidate = next((r for r in choices if r["token"] == token and not r["saved"]), None)
+            if candidate is None:
+                return HTMLResponse("Candidate changed or already saved", status_code=409)
+            if save_disabled_drafts(store, [(candidate["kind"],candidate["field"],candidate["value"])]) != 1:
+                return HTMLResponse("Candidate already saved", status_code=409)
+        except (ArchiveError, ValueError, TypeError, OSError):
+            return HTMLResponse("Candidate unavailable", status_code=409)
+        return RedirectResponse("/rules/consolidate",status_code=303)
 
     @app.post("/rules/bulk", response_class=HTMLResponse)
     def rules_bulk_action(request: Request, csrf: str = Form(""),

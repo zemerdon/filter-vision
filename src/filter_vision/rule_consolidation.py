@@ -30,6 +30,8 @@ class ConsolidationError(RuntimeError):
 
 def _identity(row: dict) -> tuple[str, str, str]:
     kind, field, pattern = str(row["kind"]), str(row["field"]), str(row["pattern"])
+    if kind == "combined":
+        return kind,field,pattern
     if kind in RAW:
         # The root cleaner's original matcher uses .lower(), not .casefold().
         return "raw_header_literal", "", pattern.lower()

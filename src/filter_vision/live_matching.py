@@ -11,7 +11,7 @@ from email import policy
 from email.parser import BytesHeaderParser
 from email.utils import parseaddr
 
-from .analysis import _click_destinations, MAX_FILE_BYTES
+from .analysis import _click_destinations, MAX_FILE_BYTES, canonical_combined
 from .import_legacy import legacy_matches
 from .domain_family import in_domain_family
 
@@ -21,15 +21,46 @@ class MatchError(RuntimeError):
     pass
 
 
-def matches(rule: dict, header: bytes, full_message: bytes | None = None) -> bool:
+def _combined_conditions(rule):
+    import json
+    try:
+        canonical = canonical_combined(rule["field"],rule["pattern"])
+        if canonical != rule["pattern"]:
+            raise ValueError("Noncanonical combined rule")
+        return json.loads(canonical)
+    except (ValueError, TypeError, KeyError, RecursionError):
+        raise MatchError("Invalid combined matcher") from None
+
+
+def needs_body(rule: dict) -> bool:
+    if rule["kind"] == "click_destination":
+        return True
+    if rule["kind"] == "combined":
+        return any(r["kind"]=="click_destination" for r in _combined_conditions(rule))
+    return False
+
+
+def prepare_header(header: bytes):
+    return BytesHeaderParser(policy=policy.default).parsebytes(header+b"\r\n\r\n")
+
+
+def matches(rule: dict, header: bytes, full_message: bytes | None = None, *,
+            parsed_header=None, click_hosts=None) -> bool:
     kind = rule["kind"]
+    if kind == "combined":
+        conditions = _combined_conditions(rule)
+        # Body-dependent OR is also fail-closed without complete MIME.
+        if any(r["kind"]=="click_destination" for r in conditions) and full_message is None:
+            return False
+        results = [matches(r,header,full_message,parsed_header=parsed_header,click_hosts=click_hosts) for r in conditions]
+        return all(results) if rule["field"]=="AND" else any(results)
     value = str(rule["pattern"]).casefold()
     if kind in ("legacy_raw_header", "raw_header_contains", "custom_raw_header"):
         return legacy_matches(header, rule["pattern"])
     if kind == "click_destination":
-        return bool(full_message and value in _click_destinations(full_message))
+        return bool(full_message and value in (click_hosts if click_hosts is not None else _click_destinations(full_message)))
     try:
-        msg = BytesHeaderParser(policy=policy.default).parsebytes(header+b"\r\n\r\n")
+        msg = parsed_header if parsed_header is not None else prepare_header(header)
         if len(msg.defects) > 10:
             raise MatchError("Malformed mail headers")
         if kind in ("sender_exact", "sender_domain", "sender_domain_family"):

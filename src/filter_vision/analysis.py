@@ -173,16 +173,16 @@ def suggestions(samples: list[dict]) -> list[dict]:
                              ("relaying", "X-Relaying-Domain")]:
             for val in sample[attr]:
                 if 3 <= len(val) <= 255:
-                    grouped[("header_exact", header, val)].add(index)
+                    grouped[("header_exact", header, val.casefold())].add(index)
         for val in sample["feedback_ids"]:
             fields = [f.strip() for f in val.split(":")]
             if len(fields) >= 4:
                 marker = ":".join(fields[-3:])
                 if len(marker) >= 8:
-                    grouped[("header_contains", "Feedback-ID", marker)].add(index)
+                    grouped[("header_contains", "Feedback-ID", marker.casefold())].add(index)
         sub = sample["subject"]
         if 10 <= len(sub) <= 160:
-            grouped[("subject_exact", "Subject", sub)].add(index)
+            grouped[("subject_exact", "Subject", sub.casefold())].add(index)
         for host in sample.get("click_hosts", []):
             grouped[("click_destination", "HTML click destination", host)].add(index)
 
@@ -241,7 +241,7 @@ def suggestions(samples: list[dict]) -> list[dict]:
                                    "analysis-only, not a deletion rule."),
         "click_destination": ("Shared campaign link · review only", True,
                               "HTML body hostname evidence only. The live cleaner "
-                              "cannot match or delete using body links."),
+                              "supports separately approved bounded complete-MIME link-host rules."),
         "header_contains": ("Review campaign marker", True,
                             "Check whether this precise header marker also occurs in legitimate mail."),
         "header_exact": ("Review sending header", True,
@@ -286,10 +286,10 @@ def compact_header_plan(samples: list[dict], candidates: list[dict]) -> dict | N
         return None
     total = len(samples)
     permitted = {"raw_header_contains", "header_contains", "header_exact",
-                 "sender_domain", "sender_exact", "subject_exact"}
+                 "sender_domain", "sender_domain_family", "sender_exact", "subject_exact"}
     preference = {"header_exact": 1, "header_contains": 2,
                   "sender_exact": 3, "raw_header_contains": 4,
-                  "sender_domain": 5, "subject_exact": 7}
+                  "sender_domain": 5, "sender_domain_family": 6, "subject_exact": 7}
     # A candidate set is valid only when the offline detector itself found
     # it in the selected sample, and it passes the ordinary disabled-draft
     # validator. No linked-body or speculative wildcard candidate enters.
@@ -381,8 +381,16 @@ def compact_header_plan(samples: list[dict], candidates: list[dict]) -> dict | N
 
 def candidate_signature(kind: str, field: str, value: str) -> tuple[str, str, str]:
     """Case-insensitive draft identity, including equivalent legacy raw literals."""
+    if kind == "combined":
+        import json
+        try:
+            children=json.loads(value)
+            signatures=sorted(candidate_signature(r["kind"],r["field"],r["pattern"]) for r in children)
+            return (kind,field,json.dumps(signatures,ensure_ascii=True,separators=(",",":")))
+        except (ValueError,TypeError,KeyError,RecursionError):
+            return (kind,field,value)
     if kind in {"legacy_raw_header", "raw_header_contains", "custom_raw_header"}:
-        kind, field = "raw_header_contains", "All raw headers"
+        return ("raw_header_contains", "all raw headers", value.lower())
     return (kind, field.strip().casefold(), value.strip().casefold())
 
 
@@ -416,9 +424,6 @@ def coverage_options(samples: list[dict], excluded: set[tuple[str, str, str]] | 
         return []
     total = len(samples)
     options = []
-    optimized = compact_header_plan(samples, suggestions(samples))
-    if optimized:
-        options.append(optimized)
     # ONE sender-domain panel offers distinct exact-host and whole-organization
     # rules. A parent-family matcher also covers the apex AND every proper
     # dot-delimited child; exact-host matching remains unchanged.
@@ -492,6 +497,12 @@ def coverage_options(samples: list[dict], excluded: set[tuple[str, str, str]] | 
                        "evade the conditions. These are inactive drafts, not active filters.",
             "sample_ids": sorted(matched),
         })
+    candidates = suggestions(samples) + [dict(x,can_save=True) for x in domain_items if x["kind"]=="sender_domain_family"]
+    if excluded:
+        candidates = [x for x in candidates if candidate_signature(x["kind"],x["field"],x["value"]) not in excluded]
+    optimized = compact_header_plan(samples, candidates)
+    if optimized:
+        options.insert(0, optimized)
     if excluded:
         return [remaining for plan in options
                 if (remaining := _remaining_plan(plan, excluded)) is not None]
@@ -501,6 +512,8 @@ def coverage_options(samples: list[dict], excluded: set[tuple[str, str, str]] | 
 
 
 def validate_rule(kind: str, field: str, value: str) -> str:
+    if kind == "combined":
+        return canonical_combined(field, value)
     allowed = {
         "raw_header_contains": {"All raw headers"},
         "sender_exact": {"From"}, "sender_domain": {"From"},
@@ -549,3 +562,35 @@ def validate_rule(kind: str, field: str, value: str) -> str:
         if len(value) > 150 or not _meaningful(value):
             raise ValueError("Raw-header fragment too broad for a review-only draft")
     return value
+
+
+def canonical_combined(operator: str, value: str) -> str:
+    """Flat typed 2–4 conditions; no nesting or arbitrary executable text."""
+    import json
+    if operator not in ("AND","OR") or not isinstance(value,str) or len(value)>1024:
+        raise ValueError("Invalid combined condition")
+    try:
+        rows=json.loads(value)
+    except (ValueError,RecursionError):
+        raise ValueError("Combined rule must be a JSON array of typed conditions") from None
+    allowed={"sender_exact","sender_domain","sender_domain_family","header_exact",
+             "header_contains","subject_exact","raw_header_contains","custom_raw_header",
+             "click_destination"}
+    if type(rows) is not list or not 2<=len(rows)<=4:
+        raise ValueError("Combined rule requires 2–4 independent conditions")
+    normalized=[]
+    identities=set()
+    for row in rows:
+        if type(row) is not dict or set(row)!={"kind","field","pattern"} or any(type(x) is not str for x in row.values()):
+            raise ValueError("Invalid typed condition")
+        kind,field,pattern=row["kind"],row["field"],row["pattern"]
+        if kind not in allowed:raise ValueError("Unsupported nested condition")
+        pattern=validate_rule(kind,field,pattern)
+        sig=candidate_signature(kind,field,pattern)
+        if sig in identities:raise ValueError("Duplicate combined condition")
+        identities.add(sig)
+        normalized.append(dict(kind=kind,field=field,pattern=pattern))
+    normalized.sort(key=lambda r:(r["kind"],r["field"],r["pattern"]))
+    result=json.dumps(normalized,sort_keys=True,separators=(",",":"),ensure_ascii=True)
+    if len(result)>1024:raise ValueError("Combined rule exceeds 1024 characters")
+    return result

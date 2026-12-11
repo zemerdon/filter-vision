@@ -20,7 +20,7 @@ from .legacy_fingerprints import (
     MAX_SIGNALS_PER_SAMPLE,
 )
 from .live import _active_rules, load_policy, LiveSafetyError
-from .live_matching import matches, MatchError
+from .live_matching import matches, MatchError, needs_body
 from .managed_rules import ManagedError
 from .rule_activation import ActivationError
 
@@ -135,6 +135,12 @@ class DiscoveryMemory:
                 try:
                     item["controls_matched"] = sum(
                         bool(matches(rule, raw)) for raw in samples)
+                except (MatchError, ValueError, TypeError):
+                    raise DiscoveryError("Could not evaluate legitimate controls")
+            for item in (result.get("campaign") or {}).get("rows",[]):
+                rule = dict(kind=item["kind"],field=item["field"],pattern=item["value"])
+                try:
+                    item["controls_matched"] = sum(bool(matches(rule,raw)) for raw in samples)
                 except (MatchError, ValueError, TypeError):
                     raise DiscoveryError("Could not evaluate legitimate controls")
             result["controls_checked"] = len(samples)
@@ -284,7 +290,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
             for sample in samples:
                 hit = {
                     r["id"] for r in active.get(sample["account_id"], [])
-                    if r["kind"] != "click_destination"
+                    if not needs_body(r)
                     and matches(r, sample["header"])
                 }
                 already.append(hit)
@@ -305,12 +311,38 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
             for pos, left in enumerate(sorted_ids):
                 for right in sorted_ids[pos + 1:]:
                     pairs[(left, right)].append(idx)
+    rule_hits = defaultdict(set)
+    if verified:
+        for idx, hits in enumerate(already):
+            for rid in hits:
+                rule_hits[rid].add(idx)
+    rule_coverage = []
+    if verified:
+        scoped = defaultdict(set)
+        for aid, rules in active.items():
+            for rule in rules:
+                if not needs_body(rule):
+                    scoped[rule["id"]].add(aid)
+        for rid, scopes in sorted(scoped.items()):
+            eligible = {i for i, sample in enumerate(samples)
+                        if sample["account_id"] in scopes}
+            hits = rule_hits[rid]
+            rule_coverage.append({
+                "rule_id": rid, "eligible": len(eligible), "matched": len(hits),
+                "unique": sum(already[i] == {rid} for i in hits),
+                "current": sum(samples[i].get("source") != "archived" for i in hits),
+                "archived": sum(samples[i].get("source") == "archived" for i in hits),
+            })
     ranked = sorted(pairs.items(),
                     key=lambda item: (-len(item[1]), item[0]))
     if len(ranked) > MAX_CO_MATCHED_PAIRS:
         pairs_truncated = True
     co_matched = [
         {"rule_ids": [left, right], "count": len(indices),
+         "left_total": len(rule_hits[left]), "right_total": len(rule_hits[right]),
+         "left_only": len(rule_hits[left] - rule_hits[right]),
+         "right_only": len(rule_hits[right] - rule_hits[left]),
+         "union_count": len(rule_hits[left] | rule_hits[right]),
          "accounts": [
              {"account_id": aid,
               "count": sum(samples[i]["account_id"] == aid for i in indices)}
@@ -375,6 +407,17 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
     # No exclusion based on false-positive risk: the owner can inspect ALL
     # bounded broad header similarities, separately from narrow rule drafts.
     observations = analyze_observations(samples, known)
+    # Reuse exact campaign replay for a bounded subset of header scans.
+    # Keep the full legacy report and its 180-sample capacity independent.
+    campaign = None
+    if len(samples) <= 60 and sum(len(s["header"]) for s in samples) <= 8*1024*1024:
+        from .campaign_intelligence import report as campaign_report, identity
+        with store.db() as con:
+            campaign_known = {identity(r["kind"],r["field"],r["pattern"])
+                              for r in con.execute("SELECT kind,field,pattern FROM rules")}
+        extra = [(g["kind"],g["field"],g["value"],g["matched_indices"]) for g in groups]
+        campaign = campaign_report(samples, active if verified else None, campaign_known,
+                                   extra=extra, extract_fragments=False)
     live_count = sum(s.get("source") != "archived" for s in samples)
     archived_count = len(samples) - live_count
     # After the aggregation the caller must discard samples and headers:
@@ -383,6 +426,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
         "total": len(samples), "scans": stats, "policy_verified": verified,
         "co_matched_rules": co_matched, "co_matches_truncated": pairs_truncated,
         "groups": groups, "observations": observations, "controls_checked": 0,
+        "rule_coverage": rule_coverage, "campaign": campaign,
         "live_sample_count": live_count, "archived_sample_count": archived_count,
         "samples": [
             {"account_label": s["account_label"],

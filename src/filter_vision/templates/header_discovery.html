@@ -34,7 +34,9 @@
   </div>
   <form method="post" action="/analyze/headers/discover" class="analyze-toolbar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="btn primary" type="submit">Discover common headers (read-only)</button>
+    <button class="btn primary" type="submit">Discover common headers (read-only mailbox)</button>
+    <label><input type="checkbox" name="retain_unmatched" value="yes" checked> Retain unmatched Junk headers locally</label>
+    <span class="muted small">Encrypted separate 128 MiB / 2,000-entry rolling evidence; not confirmed spam. Only verified unmatched header-rule accounts, never Inbox.</span>
     <span class="muted small">Scans {{ connected_accounts|length }} connected approved account(s)</span>
   </form>
   {% else %}
@@ -53,6 +55,11 @@
 </div>
 {% endif %}
 {% if report %}
+{% if report.retention %}<div class="info">
+  {% if report.retention.error %}{{ report.retention.error }}{% else %}
+  Retained {{ report.retention.added }} new unmatched headers; {{ report.retention.existing }} already retained, {{ report.retention.skipped }} unverified or body-dependent samples skipped.
+  {% endif %}
+</div>{% endif %}
 <div class="header-discovery-stats">
   <div class="panel"><span class="muted small">Headers compared</span><strong>{{ report.total }}</strong><span class="muted small">{{ report.live_sample_count }} current · {{ report.archived_sample_count }} archived</span></div>
   <div class="panel"><span class="muted small">All shared observations</span><strong>{{ report.observations.total }}</strong><span class="muted small">{{ report.observations["items"]|length }} shown</span></div>
@@ -101,6 +108,27 @@
     Junk sample coverage as a false-positive rate.</p>
   {% endif %}
 </div>
+{% if report.campaign %}
+<div class="panel">
+  <h2>Campaign evidence and rule alternatives</h2>
+  <p class="muted small">Exact matcher replay of sampled headers. Existing account scopes are respected; new proposals are unscoped. No automatic activation.</p>
+  <p>{{ report.campaign.groups|length }} distinct coverage groups · {{ report.campaign.bridges|length }} cross-rule bridges.
+    {% if report.campaign.verified %}{{ report.campaign.new_plan.count }}/{{ report.campaign.new_plan.total }} known-uncovered samples matched by new candidates. {% if report.campaign.uncovered_unknown %}{{ report.campaign.uncovered_unknown }} additional samples have unknown current body-rule coverage.{% endif %}{% else %}Current policy unverified.{% endif %}</p>
+  <details><summary>Exact candidate alternatives</summary>
+    {% for group in report.campaign.groups %}
+      <details><summary>{{ group[0].count }} samples · {{ group|length }} alternatives</summary>
+      {% for row in group %}<div><code>{{ row.field }}: {{ row.value }}</code>
+        {% if row.rules %} · existing rules {% for id in row.rules %}#{{ id }} {% endfor %}{% endif %}
+        {% if row.controls_matched is defined %} · {{ row.controls_matched }}/{{ report.controls_checked }} legitimate controls{% endif %}
+        {% if row.saved %} · Already saved{% else %}<form method="post" action="/analyze/headers/draft"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ row.token }}"><button class="btn small-btn">Save disabled draft</button></form>{% endif %}
+      </div>{% endfor %}</details>
+    {% endfor %}
+  </details>
+  <details><summary>Multi-signal campaign hypotheses</summary>
+    {% for group in report.campaign.clusters %}<p>{{ group.count }} emails · {% for label,value in group.signals %}{{ label }}: <code>{{ value }}</code>{% if not loop.last %} AND {% endif %}{% endfor %}</p>{% endfor %}
+  </details>
+</div>
+{% else %}<p class="muted small">Additional campaign replay is limited to scans of at most 60 headers / 8 MiB. All ordinary header findings remain available below.</p>{% endif %}
 <div class="panel" id="all-common-header-qualities">
   <h2>All shared header qualities <span class="pill">{{ report.observations["items"]|length }} shown</span></h2>
   <p class="muted">Includes sender-label patterns, Microsoft/Google transport,
@@ -116,7 +144,7 @@
   </div>
   {% if report.observations.truncated %}
     <p class="muted small">{{ report.observations.total }} common observations;
-      showing the first {{ report.observations.limit }} ranked entries per scan.</p>
+      showing up to {{ report.observations.limit }} ranked entries per scan, balanced across observation categories.</p>
   {% endif %}
   {% if report.observations.field_budget_hit_samples or report.observations.token_budget_hit_samples %}
     <p class="muted small">Evidence limits reached on
@@ -125,7 +153,11 @@
       More similarities may exist in very large headers.</p>
   {% endif %}
   {% if report.observations["items"] %}
-    <div class="table-wrap"><table class="header-observation-table">
+    <p class="muted small">{{ report.observations.coverage_groups }} distinct observed/draft coverage sets among shown findings.</p>
+    <label for="header-observation-search">Filter displayed observations</label>
+    <input type="search" id="header-observation-search" placeholder="Search header name, value, or risk" autocomplete="off">
+    <script defer src="/static/header-observation-search.js"></script>
+    <div class="table-wrap"><table class="header-observation-table" id="header-observation-table">
       <thead><tr><th>Observed quality</th><th>Matching emails</th>
         <th>Risk / implementation</th><th>Review option</th></tr></thead>
       <tbody>{% for item in report.observations["items"] %}
@@ -136,6 +168,7 @@
           </td>
           <td>
             <strong>{{ item.count }}/{{ report.total }}</strong>
+            <span class="muted small">{{ item.coverage_alternatives }} shown findings with this coverage set</span>
             <span class="muted small">{{ item.current_matches }} current Junk · {{ item.archived_matches }} archived</span>
             <details class="header-discovery-matches">
               <summary>Matching messages</summary>
@@ -149,6 +182,15 @@
           </td>
           <td><span class="muted small">{{ item.risk }}</span>
             <span class="muted small">{{ item.support }}</span>
+            {% if item.can_save and item.draft_match_count is not none %}
+              <span class="muted small">Actual draft coverage: {{ item.draft_match_count }}/{{ report.total }}</span>
+              {% if item.draft_extra_indices %}
+                <details><summary>{{ item.draft_extra_indices|length }} additional raw-header matches</summary>
+                <ul>{% for idx in item.draft_extra_indices[:16] %}
+                  <li>{{ report.samples[idx].subject or "(No subject)" }} · {{ report.samples[idx].sender or "Unknown sender" }}</li>
+                {% endfor %}</ul></details>
+              {% endif %}
+            {% endif %}
             {% if report.controls_checked and item.controls_matched is not none %}
               <p class="header-discovery-warning">{{ item.controls_matched }}/{{ report.controls_checked }} legitimate controls also matched</p>
             {% endif %}

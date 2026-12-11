@@ -23,7 +23,7 @@ Filter Vision is a standalone, self-hosted application for examining suspicious 
 
 It combines a compact, responsive dark-themed HTTPS WebUI with native Debian services. Account connections, filter rules, schedules and audit records remain under your control.
 
-**Current focus:** Microsoft Outlook / Hotmail consumer accounts, using OAuth2, original raw-header signatures, reviewed new header rules and a bounded HTML-link-host matcher. Other providers are not yet tested live connectors.
+**Current focus:** Microsoft Outlook / Hotmail consumer accounts, using OAuth2, original raw-header signatures, reviewed new header rules a bounded HTML-link-host matcher and typed AND/OR combinations. Other providers are not yet tested live connectors.
 
 ## 🚀 Installation
 
@@ -82,7 +82,7 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
 | **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, broad risk-inclusive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
-| **Consolidate Rules** | Inspect duplicate/overlapping rules, historical shared campaign headers from confirmed deleted mail, and optional recent read-only Junk comparisons; no automatic changes |
+| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans and typed AND/OR drafts; no automatic replacement |
 | **Archived Emails** | Browse and filter retained matched Junk, inspect original headers and safe text previews, and distinguish full from partial MIME copies |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
 | **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
@@ -97,7 +97,8 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Rolling encrypted email archive** | Retain up to **2 GiB** of local ciphertext for future matched Junk deletions, including complete original headers and bounded MIME when available; oldest samples evicted first |
 | **Activity settings** | Show 25, 50, 100, 250 or 500 recent records; full audit statistics remain retained |
 | **Updates** | Three compact controls: Check for updates, Update and a collapsed expandable Changelog |
-| **Recovery** | Encrypted operational-state backup with activity decryption key and verified staging restore; 2 GiB email archive requires separate encrypted-file preservation |
+| **Unmatched Junk evidence** | Optional retention during manual header discovery, separate encrypted rolling store capped at 128 MiB / 2,000 entries; not confirmed spam |
+| **Recovery** | Encrypted operational-state backup with activity decryption key and verified staging restore; both encrypted evidence stores require separate preservation |
 
 ### Designed to avoid false positives
 
@@ -111,7 +112,7 @@ Filter Vision does **not** treat a suspicious message as permission to delete it
 - The optional HTML click-host and raw-header draft matchers must be explicitly enabled; sample-only spam coverage is not evidence of safety against legitimate mail.
 - Connecting Microsoft does not automatically start deletion.
 - Live filtering requires protected account-and-rule approval.
-- The worker checks Junk, UID validity, message headers and UIDPLUS capabilities before deleting an approved match. For explicitly approved HTML-link rules, it parses bounded MIME without external network requests and verifies an unchanged second fetch before any UID-specific deletion.
+- The worker checks Junk, UID validity, message headers and UIDPLUS capabilities before deleting an approved match. For explicitly approved HTML-link rules and body-dependent combined rules, it parses bounded MIME without external network requests and verifies an unchanged second fetch before any UID-specific deletion.
 - A bounded, encrypted message-action history record is required **before** a future matched message can be permanently deleted; if that record cannot be saved, deletion is refused.
 - A separately encrypted rolling archive also stores the message's original headers and available bounded MIME **before** deletion; if this archive cannot be written safely, that message is not deleted.
 - Required safety checks fail closed rather than falling back to a mailbox-wide EXPUNGE.
@@ -171,7 +172,21 @@ The **2 GiB rolling archive** stores authenticated encrypted copies of approved-
 - **Consolidate Rules** includes archived-only and cross-time evidence. It does not automatically merge or activate rules.
 - Comfortable, Compact and Ultra Compact spacing now applies consistently across menus, panels and report cards. Explicit sidebar and advanced spacing overrides remain available.
 
-Only previously approved rule-matched Junk is archived before deletion; unmatched Junk is sampled read-only and not permanently stored. The standard operational-state backup still excludes the separate rolling archive.
+Only previously approved rule-matched Junk enters the confirmed-deletion archive. Since v0.2.19, unmatched headers can be retained separately during manual discovery. The standard operational-state backup excludes both evidence stores.
+
+## New in v0.2.20 — Campaign intelligence and consolidation audit
+
+Includes the private v0.2.18–v0.2.20 improvements:
+
+- Exact sampled matcher replay across up to 20 confirmed-deleted archive messages and 20 separately retained unmatched headers, with 24 MiB and 8 MiB respective ciphertext read budgets. Complete MIME enables local HTML link-host comparison; missing body evidence is explicitly unknown.
+- Cross-rule bridges, per-rule unique and shared coverage, missed existing matches, additional matches and grouped alternatives. Minimum-condition plans distinguish exact results within bounded candidates from heuristic results.
+- Typed AND/OR conditions (2–4 existing supported matchers) can be saved as inactive drafts; the editor currently uses structured JSON. Activation retains the protected account/rule approval and read-only preview workflow. Body-dependent combinations require complete bounded MIME and second-fetch revalidation.
+- Campaign hypotheses from subject templates, sender structure, uncommon header fragments and HTML link hosts. Searchable, category-balanced broad header findings; 240 displayed-observation cap remains. Supplemental exact campaign replay supports up to 60 headers / 8 MiB; the ordinary header report retains its larger limits.
+- Optional encrypted unmatched-header retention during manual discovery, with account/header deduplication and oldest-first rolling eviction. Accounts with active body-dependent matchers are skipped. These samples are not confirmed spam. No scheduled unmatched capture or full unmatched MIME retention yet.
+- Improved parsing reuse, semantic duplicate identity, unknown coverage accounting, and balanced AND/OR alternatives. Historical rule activity covers up to 10,000 recorded confirmed deletions.
+- Selected-message Analyze improves case grouping and domain-family planning; full original-byte replay is not yet available in that workflow.
+
+The standard 64 MiB operational backup excludes the deleted-message archive and unmatched-header store. Preserve both encrypted stores and the matching activity key separately. Sample coverage is not proof of legitimate-mail precision or safe replacement; no rules are automatically merged, activated or removed.
 
 ## Header Signature Analysis (v0.2.14)
 
@@ -238,7 +253,7 @@ There is **no develop update channel**. The updater checks verified release asse
 
 Filter Vision is an **early stable release** with a working Microsoft-focused legacy-compatible cleaner. It is **not yet a general-purpose multi-provider spam filtering engine**.
 
-Planned improvements include searchable privacy-aware Activity history and export/retention controls, more complete scan health alerts, reviewed per-account/per-rule activation, more email providers, automatic Microsoft callback handling, in-page recovery controls and real Proxmox field-install acceptance.
+Planned improvements include incremental archive indexing, automatic unmatched evidence retention, graphical combined-rule editing, full selected-message replay, broader observation pagination, legitimate-mail validation, export/retention and recovery controls, more email providers, automatic Microsoft callback handling and real Proxmox field-install acceptance.
 
 ## 💬 Feedback
 

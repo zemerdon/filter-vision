@@ -26,6 +26,8 @@ RULE_DEFINITIONS = (
     ("header_contains", "Reply-To", "Reply-To header fragment"),
     ("header_contains", "Return-Path", "Return-Path header fragment"),
     ("subject_exact", "Subject", "Exact subject"),
+    ("combined", "AND", "Combined conditions — all must match (AND)"),
+    ("combined", "OR", "Combined conditions — any may match (OR)"),
     ("click_destination", "HTML click destination",
        "HTML click hostname — exact destination match"),
     ("raw_header_contains", "All raw headers",

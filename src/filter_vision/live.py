@@ -17,7 +17,7 @@ import stat
 from pathlib import Path
 
 from .import_legacy import legacy_matches
-from .live_matching import matches as match_custom, bounded_full_message, MatchError
+from .live_matching import matches as match_custom, bounded_full_message, MatchError, needs_body
 from .history import MAX_CAPTURE_BYTES, safe_email_preview
 from .message_archive import ArchiveError
 from .oauth import TokenVault, access_token_for
@@ -161,9 +161,9 @@ def _scan_live(conn, account_id: int, rules: list[dict], journal=None) -> dict:
             raise LiveSafetyError("Could not fetch message header; scan halted")
         header = _header_bytes(raw)
         matched = []
-        need_body = any(r["kind"] == "click_destination" for r in rules)
+        need_body = any(needs_body(r) for r in rules)
         for rule in rules:
-            if rule["kind"] == "click_destination":
+            if needs_body(rule):
                 continue
             try:
                 if match_custom(rule, header):
@@ -176,7 +176,7 @@ def _scan_live(conn, account_id: int, rules: list[dict], journal=None) -> dict:
                 complete_body = bounded_full_message(conn, uid)
                 if complete_body is not None:
                     for rule in rules:
-                        if rule["kind"] == "click_destination" and match_custom(
+                        if needs_body(rule) and match_custom(
                                 rule, header, complete_body):
                             matched.append(rule["id"])
             except MatchError:

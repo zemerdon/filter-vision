@@ -176,3 +176,43 @@ def test_header_observation_output_limited_not_silently_claimed_exhaustive():
     assert len(result["items"]) <= 240
     assert result["total"] >= len(result["items"])
     assert result["truncated"] is (result["total"] > len(result["items"]))
+
+
+def test_broad_draft_replays_entire_sample_without_mislabeling_observations():
+    samples = [item(1, "qaz.old.example", source="archived"),
+               item(2, "qaz.new.example"),
+               item(3, "unrelated.example")]
+    samples[2]["header"] += b"\r\nX-Other: contact@qaz.unrelated.example"
+    result = analyze_observations(samples)
+    row = next(x for x in result["items"]
+               if x["category"] == "sender_pattern" and x["value"] == "@qaz.")
+    assert row["count"] == 2
+    assert row["matched_indices"] == [0, 1]
+    assert row["draft_match_count"] == 3
+    assert row["draft_extra_indices"] == [2]
+    rule = dict(kind=row["draft_kind"], field=row["draft_field"], pattern=row["draft_value"])
+    assert row["draft_match_count"] == sum(matches(rule, s["header"]) for s in samples)
+
+
+def test_rule_pair_counts_exclusive_coverage_and_respects_account_scope(app, monkeypatch):
+    import filter_vision.header_discovery as hd
+    a = dict(id=1, kind="custom_raw_header", field="All raw headers", pattern="unique-alpha")
+    b = dict(id=2, kind="custom_raw_header", field="All raw headers", pattern="unique-bravo")
+    monkeypatch.setattr(hd, "_active_policy", lambda *args: (True, {1: [a,b], 2: [a]}))
+    samples = [item(i, "example.com", account=2 if i == 4 else 1)
+               for i in range(5)]
+    for sample, text in zip(samples, [b"unique-alpha unique-bravo", b"unique-alpha unique-bravo",
+                                      b"unique-alpha", b"unique-bravo", b"unique-alpha unique-bravo"]):
+        sample["header"] += b"\r\nX-Test: " + text
+    report = analyze_samples(samples, app.state.store, [])
+    pair = report["co_matched_rules"][0]
+    assert pair["rule_ids"] == [1, 2]
+    assert (pair["count"], pair["left_total"], pair["right_total"]) == (2, 4, 3)
+    assert (pair["left_only"], pair["right_only"], pair["union_count"]) == (2, 1, 5)
+    assert report["rule_coverage"] == [
+        dict(rule_id=1, eligible=5, matched=4, unique=2, current=4, archived=0),
+        dict(rule_id=2, eligible=4, matched=3, unique=1, current=3, archived=0),
+    ]
+    monkeypatch.setattr(hd, "_active_policy", lambda *args: (False, {}))
+    unverified = analyze_samples(samples, app.state.store, [])
+    assert not unverified["co_matched_rules"] and not unverified["rule_coverage"]
