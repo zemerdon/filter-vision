@@ -1430,6 +1430,30 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         except (ArchiveError, ValueError, TypeError, OSError, RecursionError):
             intelligence = None
             intelligence_issue = "Campaign evidence could not be evaluated safely. Existing rule and historical reports remain separate."
+        from .consolidation_actions import choices, unsaved_revision, replacement_options
+        replacement_issue = ""
+        if intelligence:
+            try:
+                replacement_options(store,intelligence)
+            except (RuleManagementError, LiveSafetyError, ActivationError, ManagedError,
+                    OSError, ValueError, TypeError):
+                replacement_issue = "Protected replacement is unavailable; no existing rules changed."
+            intelligence["bridge_tokens"] = [r["token"] for r in intelligence["bridges"][:40]]
+            intelligence["bulk_count"] = sum(not r["saved"] for r in choices(intelligence))
+            intelligence["bulk_revision"] = unsaved_revision(intelligence)
+            from .rule_consolidation import MAX_RULES
+            intelligence["bulk_capacity"] = max(0,MAX_RULES-report["total"])
+        replacement_status = ""
+        batch = request.query_params.get("replacement","")
+        if re.fullmatch(r"[a-f0-9]{24}",batch):
+            control=control_view(store.directory)
+            last=control["last_action"]
+            if last.get("batch_id")==batch and last.get("action")=="rules-replace":
+                replacement_status=last.get("detail","Replacement status unavailable")
+            elif control["request_pending"]:
+                replacement_status="Replacement queued; refresh to verify protected result."
+            else:
+                replacement_status="Replacement not confirmed; review protected Rules status."
         evidence_error = {
             "accounts": "No approved connected Microsoft Junk account is available.",
             "cooldown": "Another header scan is in progress, or the 60-second "
@@ -1443,7 +1467,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                       historical=historical, archive_issue=archive_issue,
                       intelligence=intelligence,intelligence_issue=intelligence_issue,
                       stored_action_counts=stored_action_counts,
-                      evidence_error=evidence_error)
+                      evidence_error=evidence_error,replacement_issue=replacement_issue,
+                      replacement_status=replacement_status)
 
     @app.post("/rules/consolidate/draft", response_class=HTMLResponse)
     def save_consolidation_draft(request: Request, csrf: str = Form(""), token: str = Form("")):
@@ -1465,6 +1490,73 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         except (ArchiveError, ValueError, TypeError, OSError):
             return HTMLResponse("Candidate unavailable", status_code=409)
         return RedirectResponse("/rules/consolidate",status_code=303)
+
+    @app.post("/rules/consolidate/bulk", response_class=HTMLResponse)
+    def consolidation_bulk(request: Request, csrf: str = Form(""),
+                           selected: list[str] = Form([]), select_all: str = Form(""),
+                           revision: str = Form("")):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess,csrf):
+            return invalid_csrf()
+        from .campaign_intelligence import archive_report
+        from .consolidation_actions import choices, unsaved_revision
+        from .rule_consolidation import MAX_RULES
+        try:
+            report=archive_report(store)
+            available={r["token"]:r for r in choices(report) if not r["saved"]}
+            if revision!=unsaved_revision(report) or select_all not in ("","yes"):
+                return HTMLResponse("Candidates changed; refresh Consolidate Rules.",status_code=409)
+            tokens=list(available) if select_all=="yes" else selected
+            if not tokens or len(tokens)>MAX_RULES or len(set(tokens))!=len(tokens) or not set(tokens)<=set(available):
+                return HTMLResponse("Invalid selection or saved-rule limit exceeded.",status_code=400)
+            rows=[available[t] for t in tokens]
+            count=save_disabled_drafts(store,[(r["kind"],r["field"],r["value"]) for r in rows],
+                                       limit=MAX_RULES,total_limit=MAX_RULES)
+        except (ArchiveError, ValueError, TypeError, OSError):
+            return HTMLResponse("Draft batch unavailable or saved-rule limit exceeded; select fewer and refresh.",status_code=409)
+        return RedirectResponse(f"/rules/consolidate?saved_count={count}",status_code=303)
+
+    @app.post("/rules/consolidate/replace", response_class=HTMLResponse)
+    def consolidation_replace(request: Request, csrf: str = Form(""), token: str = Form(""),
+                              reviewed: str = Form(""), selected_old: list[str] = Form([])):
+        sess, denial = guard(request)
+        if denial:
+            return denial
+        if not valid_csrf(sess,csrf):
+            return invalid_csrf()
+        from .campaign_intelligence import archive_report
+        from .consolidation_actions import replacement_options,snapshot,choices
+        try:
+            if not selected_old or len(selected_old)>MAX_RULES_BULK or any(
+                    not x.isascii() or not x.isdecimal() or len(x)>19 for x in selected_old):
+                return HTMLResponse("Select existing rules to disable.",status_code=400)
+            ids=validate_ids([int(x) for x in selected_old])
+            report=archive_report(store)
+            replacement_options(store,report)
+            row=next((r for r in choices(report) if r["token"]==token),None)
+            candidate=(row or {}).get("replacement")
+            if not candidate or reviewed!=candidate["snapshot"] or not set(ids)<=set(candidate["ids"]):
+                return HTMLResponse("Replacement evidence or protected rule state changed; refresh.",status_code=409)
+            control=control_view(store.directory)
+            if not control["control_installed"] or control["request_pending"] or control["scan_running"]:
+                return HTMLResponse("Protected control is unavailable or busy; no rules changed.",status_code=409)
+            accounts=sorted(load_policy()["accounts"])
+            # Recheck the whole reviewed option, then bind selected subset.
+            full,_=snapshot(store,candidate["id"],candidate["ids"],accounts)
+            if full!=reviewed:
+                return HTMLResponse("Protected rule state changed; refresh.",status_code=409)
+            digest,entries=snapshot(store,candidate["id"],ids,accounts)
+            batch=secrets.token_hex(12)
+            if not request_rules_bulk(store.directory,entries,accounts,"rules-replace",batch,
+                                      replacement={"id":candidate["id"],"snapshot":digest}):
+                return HTMLResponse("Another protected action is pending.",status_code=409)
+            store.audit("consolidation_replacement_queued",f"replacement={candidate['id']} count={len(ids)}")
+            return RedirectResponse(f"/rules/consolidate?replacement={batch}",status_code=303)
+        except (RuleManagementError, ArchiveError, LiveSafetyError, ActivationError,
+                ManagedError, ControlError, OSError, ValueError, TypeError):
+            return HTMLResponse("Replacement rejected; refresh and review protected rules.",status_code=409)
 
     @app.post("/rules/bulk", response_class=HTMLResponse)
     def rules_bulk_action(request: Request, csrf: str = Form(""),

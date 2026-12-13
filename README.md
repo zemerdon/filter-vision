@@ -23,7 +23,7 @@ Filter Vision is a standalone, self-hosted application for examining suspicious 
 
 It combines a compact, responsive dark-themed HTTPS WebUI with native Debian services. Account connections, filter rules, schedules and audit records remain under your control.
 
-**Current focus:** Microsoft Outlook / Hotmail consumer accounts, using OAuth2, original raw-header signatures, reviewed new header rules a bounded HTML-link-host matcher and typed AND/OR combinations. Other providers are not yet tested live connectors.
+**Current focus:** Microsoft Outlook / Hotmail consumer accounts, using OAuth2, original raw-header signatures, reviewed new header rules, a bounded HTML-link-host matcher and typed AND/OR combinations. Other providers are not yet tested live connectors.
 
 ## 🚀 Installation
 
@@ -82,7 +82,7 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
 | **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, broad risk-inclusive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
-| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans and typed AND/OR drafts; no automatic replacement |
+| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans, bulk candidate draft selection and protected staged replacement; no automatic replacement |
 | **Archived Emails** | Browse and filter retained matched Junk, inspect original headers and safe text previews, and distinguish full from partial MIME copies |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
 | **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
@@ -188,13 +188,20 @@ Includes the private v0.2.18–v0.2.20 improvements:
 
 The standard 64 MiB operational backup excludes the deleted-message archive and unmatched-header store. Preserve both encrypted stores and the matching activity key separately. Sample coverage is not proof of legitimate-mail precision or safe replacement; no rules are automatically merged, activated or removed.
 
+## New in v0.2.21 — Consolidation selection and replacement
+
+- Select individual or all unsaved individual and combined campaign candidates, then save selected drafts together. Existing candidates are excluded. Bulk saving is atomic and bounded by the 256-rule review limit; it never enables filtering.
+- To replace existing rules, save and enable a proposed matcher using the existing protected preview workflow. Return to Consolidate Rules and select the older rules whose sampled matches are fully reproduced.
+- Replacement requires verified active coverage on every approved account. The root helper checks effective matcher and source fingerprints before disabling the selected older rules and verifies the resulting state. Old rules remain recoverable; nothing is automatically erased or enabled.
+- Stale selections, changed approvals and unavailable or busy protected control are rejected. Archive coverage is not a guarantee of future or legitimate-mail coverage.
+
 ## Header Signature Analysis (v0.2.14)
 
 Open **Analyze Email → Header Signature Analysis** to compare up to **60 recent Junk message headers per approved connected Microsoft account** (120 total) without fetching bodies or marking messages read. The screen groups repeating named-header and legacy-compatible raw-header fragments, shows which sampled messages matched, counts by account, and reports overlaps with root-verified currently active rules. It is a sampled Junk review, **not** a measure of legitimate-mail false-positive precision.
 
 Optionally upload **1–8 legitimate .eml controls** (maximum 2 MiB each / 10 MiB total) to discover whether a proposed matcher also appears in known legitimate messages. Control matches are displayed as warnings for broad observations; supported literal raw-header observations can be saved as disabled drafts, never automatically activated. Evidence lasts 15 minutes in browser-bound server memory; repeat IMAP scans are rate-limited. The page can save a selected candidate as an **inactive, unapproved draft only**; enabling requires the separate protected read-only preview and root approval. Never enable a broad signature solely because it matches many suspicious emails.
 
-**Consolidate Rules** on the Rules page is separate: it reads existing rule definitions and identifies exact duplicates or constrained syntactic overlap; it never merges, disables or deletes any rule. **Delete selected** can remove an owner-selected active *custom* rule through the root-controlled approval retirement path; the original imported 22 signatures remain recoverable and cannot be physically deleted.
+**Consolidate Rules** on the Rules page is separate: it reads existing rule definitions and identifies exact duplicates or constrained syntactic overlap; reviewing evidence alone never merges, disables or deletes any rule. Since v0.2.21, an explicit staged replacement can disable selected older rules after the replacement is verified active. **Delete selected** can remove an owner-selected active *custom* rule through the root-controlled approval retirement path; the original imported 22 signatures remain recoverable and cannot be physically deleted.
 
 ## 🔗 Getting started
 

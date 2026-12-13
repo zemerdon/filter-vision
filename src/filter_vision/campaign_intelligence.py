@@ -235,8 +235,12 @@ def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
         key=identity("combined",combo["operator"],val)
         hit,unknown=replay("combined",combo["operator"],val,samples)
         if unknown or len(hit)!=combo["count"]:continue
+        replacement_ids=sorted(rid for rid,idx in original.items()
+                               if idx and idx<=hit and not unknown_original[rid])
         combo["candidate"]=dict(kind="combined",field=combo["operator"],value=val,
-                                token=sha256(repr(key).encode()).hexdigest(),saved=key in known)
+                                token=sha256(repr(key).encode()).hexdigest(),saved=key in known,
+                                replacement_ids=replacement_ids,unknown=len(unknown),
+                                indices=sorted(hit),count=len(hit))
         valid_combinations.append(combo)
         operator_counts[combo["operator"]]+=1
         if len(valid_combinations)>=24:break
@@ -244,7 +248,9 @@ def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
     target=set(range(len(samples)))
     new_target=target-covered-uncertain_original if active is not None else target
     new_rows=[row for row in rows if not row["saved"]]
-    return dict(total=len(samples),complete=sum(s.get("mime") is not None for s in samples),
+    from .consolidation_actions import fingerprint
+    active_fingerprints={str(r["id"]):fingerprint(r) for rules in (active or {}).values() for r in rules}
+    return dict(active_fingerprints=active_fingerprints,total=len(samples),complete=sum(s.get("mime") is not None for s in samples),
                 verified=active is not None,existing=len(original),covered=len(covered),
                 original_unknown=len(uncertain_original),
                 uncovered_unknown=len(uncertain_original-covered),

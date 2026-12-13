@@ -16,14 +16,19 @@ def saved_signatures(con) -> set[tuple[str, str, str]]:
             for row in con.execute("SELECT kind,field,pattern FROM rules")}
 
 
-def save_disabled_drafts(store, entries: list[tuple[str, str, str]]) -> int:
-    if not 1 <= len(entries) <= MAX_BATCH_DRAFTS:
-        raise ValueError("Select between 1 and 64 candidate rules")
+def save_disabled_drafts(store, entries: list[tuple[str, str, str]], *,
+                         limit=MAX_BATCH_DRAFTS, total_limit=None) -> int:
+    if not 1 <= len(entries) <= limit:
+        raise ValueError("Candidate selection exceeds the batch limit")
     validated = [(kind, field, validate_rule(kind, field, value))
                  for kind, field, value in entries]
     with store.db() as con:
         con.execute("BEGIN IMMEDIATE")
         existing = saved_signatures(con)
+        if total_limit is not None:
+            new = {candidate_signature(*item) for item in validated} - existing
+            if con.execute("SELECT COUNT(*) FROM rules").fetchone()[0]+len(new)>total_limit:
+                raise ValueError("Saved-rule limit reached; select fewer candidates")
         added = 0
         for kind, field, value in validated:
             signature = candidate_signature(kind, field, value)
