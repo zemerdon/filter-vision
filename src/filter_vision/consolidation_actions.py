@@ -16,9 +16,86 @@ def choices(report):
                  [c["candidate"] for c in report.get("combinations",[])]}.values())
 
 
+MAX_PLAN_STATES = 12000
+
+
+def consolidation_plan(report):
+    """Maximize observed net rule savings with disjoint replacement blocks.
+
+    Every old rule touched by a chosen block must have all its known hits
+    inside that block, no unknown evaluations, and verified global scope.
+    Unobserved rules are never counted as redundant. No policy is mutated.
+    """
+    empty=dict(items=[],retire=0,add=0,saved=0,gain=0,before=0,after=0,
+               count=0,exact=True,verified=False)
+    if not report or not report.get("verified"):
+        return empty
+    original={int(rid):set(idx) for rid,idx in report.get("original_hits",{}).items()}
+    common=set(report.get("common_ids",[]))
+    active=report.get("active_keys",{})
+    uncertain=set(report.get("uncertain_indices",[]))
+    covered=set().union(*original.values()) if original else set()
+    options={}
+    for row in choices(report):
+        hits=set(row["indices"])
+        if not hits or row["unknown"] or hits & uncertain or not hits<=covered:
+            continue
+        touched={rid for rid,idx in original.items() if hits & idx}
+        if not touched or not touched<=set(row["replacement_ids"]) or not touched<=common:
+            continue
+        keep=active.get(row["token"])
+        if keep is not None and keep not in touched:
+            continue
+        retire=touched-{keep}
+        cost=int(keep is None)
+        gain=len(retire)-cost
+        if gain<=0:continue
+        mask=sum(1<<i for i in hits)
+        # Prefer an already-active equivalent, then a narrower multi-signal
+        # AND or a typed exact matcher rather than broad raw/OR alternatives.
+        preference={"header_exact":1,"sender_exact":2,"subject_exact":3,
+                    "header_contains":4,"click_destination":5,"sender_domain":6,
+                    "sender_domain_family":7,"raw_header_contains":8,"custom_raw_header":8}
+        rank=0 if keep is not None else (1 if row["kind"]=="combined" and row["field"]=="AND"
+                   else 9 if row["kind"]=="combined" else preference.get(row["kind"],10))
+        key=(-gain,cost,rank,not row["saved"],row["token"])
+        item=dict(candidate=row,retire_ids=sorted(retire),keep_id=keep,cost=cost,gain=gain)
+        if mask not in options or key<options[mask][0]:options[mask]=(key,item)
+    ordered=sorted(options.items(),key=lambda kv:(kv[1][0],kv[0]))
+    # Weighted set packing: masks may not intersect. Cap states and retain
+    # best valid solution so far (never imply exactness if truncated).
+    states={0:(0,0,())}
+    exact=True
+    for j,(mask,(_,item)) in enumerate(ordered):
+        for prior,(gain,cost,path) in list(states.items()):
+            if prior&mask:continue
+            new=prior|mask
+            value=(gain+item["gain"],cost+item["cost"],path+(j,))
+            if new not in states or (-value[0],value[1],value[2])<(-states[new][0],states[new][1],states[new][2]):
+                states[new]=value
+            if len(states)>MAX_PLAN_STATES:
+                exact=False;break
+        if not exact:break
+    mask,(gain,cost,path)=min(states.items(),key=lambda kv:(-kv[1][0],kv[1][1],kv[1][2]))
+    items=[ordered[j][1][1] for j in path]
+    retired=sum(len(x["retire_ids"]) for x in items)
+    return dict(items=items,retire=retired,add=cost,
+                saved=sum(x["cost"] and x["candidate"]["saved"] for x in items),
+                gain=gain,before=len(original),after=len(original)-gain,
+                count=mask.bit_count(),exact=exact,verified=True)
+
+
+def recommended_choices(report):
+    return [item["candidate"] for item in consolidation_plan(report)["items"]
+            if item["cost"] and not item["candidate"]["saved"]]
+
+
 def unsaved_revision(report):
-    tokens=sorted(r["token"] for r in choices(report) if not r["saved"])
-    return hashlib.sha256(json.dumps(tokens,separators=(",",":")).encode()).hexdigest()
+    plan=consolidation_plan(report)
+    payload=[(item["candidate"]["token"],item["candidate"]["saved"],
+              item["retire_ids"],item["keep_id"],item["candidate"]["indices"])
+             for item in plan["items"]]
+    return hashlib.sha256(json.dumps(payload,separators=(",",":")).encode()).hexdigest()
 
 
 def fingerprint(rule):

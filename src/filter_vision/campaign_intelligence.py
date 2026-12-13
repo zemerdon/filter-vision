@@ -250,7 +250,16 @@ def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
     new_rows=[row for row in rows if not row["saved"]]
     from .consolidation_actions import fingerprint
     active_fingerprints={str(r["id"]):fingerprint(r) for rules in (active or {}).values() for r in rules}
-    return dict(active_fingerprints=active_fingerprints,total=len(samples),complete=sum(s.get("mime") is not None for s in samples),
+    common_ids=set.intersection(*(set(r["id"] for r in rules) for rules in active.values())) if active else set()
+    active_keys={}
+    for rid in sorted(common_ids):
+        keys={identity(r["kind"],r.get("field","All raw headers"),r["pattern"])
+              for rules in active.values() for r in rules if r["id"]==rid}
+        if len(keys)==1:
+            active_keys.setdefault(sha256(repr(keys.pop()).encode()).hexdigest(),rid)
+    return dict(active_fingerprints=active_fingerprints,active_keys=active_keys,
+                common_ids=sorted(common_ids),original_hits={rid:sorted(idx) for rid,idx in original.items()},
+                uncertain_indices=sorted(uncertain_original),total=len(samples),complete=sum(s.get("mime") is not None for s in samples),
                 verified=active is not None,existing=len(original),covered=len(covered),
                 original_unknown=len(uncertain_original),
                 uncovered_unknown=len(uncertain_original-covered),
@@ -299,7 +308,11 @@ def archive_report(store):
         if key not in seen:
             samples.append(s);seen.add(key)
     if not samples: return None
-    verified, active = _active_policy(store,sorted({s["account_id"] for s in samples}))
+    # A replacement must be eligible across every approved account, even
+    # when the bounded archive happens to contain only one account's mail.
+    with store.db() as c:
+        account_ids={r[0] for r in c.execute("SELECT id FROM accounts")}
+    verified, active = _active_policy(store,sorted(account_ids | {s["account_id"] for s in samples}))
     result = report(samples, active if verified else None, known)
     result["archive_count"] = len(entries)
     result["retained_count"] = sum(s.get("source")=="retained_unmatched" for s in samples)

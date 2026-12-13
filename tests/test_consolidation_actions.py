@@ -17,8 +17,11 @@ def test_bulk_all_and_forged_or_stale_tokens(signed_in,app,monkeypatch):
     from filter_vision import campaign_intelligence as ci
     client,csrf=signed_in
     result=report([sample("first.com","Campaign subject","promo.example.com"),
-                   sample("second.net","Campaign subject","promo.example.com")])
-    available=actions.choices(result)
+                   sample("second.net","Campaign subject","promo.example.com")],
+                  {1:[dict(id=1,kind="sender_domain",field="From",pattern="first.com"),
+                      dict(id=2,kind="sender_domain",field="From",pattern="second.net")]})
+    available=actions.recommended_choices(result)
+    assert len(available)==1 and len(actions.choices(result))>1
     revision=actions.unsaved_revision(result)
     monkeypatch.setattr(ci,"archive_report",lambda store:result)
     endpoint="/rules/consolidate/bulk"
@@ -131,7 +134,7 @@ def test_replacement_view_and_selected_old_routes(protected,monkeypatch):
         page=client.get("/rules/consolidate")
         assert page.status_code==200
         csrf=re.search(r'name="csrf" value="([0-9a-f]{64})"',page.text).group(1)
-        assert "Select all new candidates" in page.text
+        assert "Recommended non-overlapping consolidation" in page.text
         assert "Replace selected rules" in page.text
         r=current_report(store)
         actions.replacement_options(store,r)

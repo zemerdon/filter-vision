@@ -82,7 +82,7 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
 | **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, broad risk-inclusive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
-| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans, bulk candidate draft selection and protected staged replacement; no automatic replacement |
+| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans, non-overlapping reduction plans, recommended draft selection and protected staged replacement; no automatic replacement |
 | **Archived Emails** | Browse and filter retained matched Junk, inspect original headers and safe text previews, and distinguish full from partial MIME copies |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
 | **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
@@ -190,10 +190,19 @@ The standard 64 MiB operational backup excludes the deleted-message archive and 
 
 ## New in v0.2.21 — Consolidation selection and replacement
 
-- Select individual or all unsaved individual and combined campaign candidates, then save selected drafts together. Existing candidates are excluded. Bulk saving is atomic and bounded by the 256-rule review limit; it never enables filtering.
+- v0.2.21 introduced bulk draft selection; v0.2.22 restricts bulk selection to the recommended non-overlapping plan. Existing candidates are excluded. Bulk saving is atomic and bounded by the 256-rule review limit; it never enables filtering.
 - To replace existing rules, save and enable a proposed matcher using the existing protected preview workflow. Return to Consolidate Rules and select the older rules whose sampled matches are fully reproduced.
 - Replacement requires verified active coverage on every approved account. The root helper checks effective matcher and source fingerprints before disabling the selected older rules and verifies the resulting state. Old rules remain recoverable; nothing is automatically erased or enabled.
 - Stale selections, changed approvals and unavailable or busy protected control are rejected. Archive coverage is not a guarantee of future or legitimate-mail coverage.
+
+## New in v0.2.22 — Non-overlapping consolidation and compact tables
+
+- Recommended replacement blocks maximize net reduction in sampled active rule count within bounded eligible candidates. Each block fully reproduces observed hits of every touched rule, requires verified common account scope and excludes unknown evaluations.
+- Recommended blocks do not share sampled matches with each other or kept sampled rules. Existing active equivalents cost zero; inactive replacements cost one. Unobserved rules are not inferred redundant.
+- Select all now selects only unsaved recommended drafts. Other candidates remain individually available under collapsed alternatives. The plan shows existing and proposed rule counts, affected rule IDs and net reduction.
+- Compact tables allocate usable widths to all columns. Matched-email and coverage disclosures expand only when opened; narrow screens retain horizontal scrolling.
+
+These are observed-sample recommendations, not guarantees of future non-overlap or legitimate-mail precision. Existing protected activation and staged retirement requirements remain unchanged.
 
 ## Header Signature Analysis (v0.2.14)
 

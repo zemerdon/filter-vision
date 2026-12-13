@@ -3,14 +3,37 @@
 .consolidation-stats .panel{display:flex;flex-direction:column;gap:var(--fv-detail-gap);margin:0;min-width:0;padding:var(--fv-panel-y) var(--fv-panel-x)}
 .consolidation-stats strong{font-size:21px;line-height:1.2;overflow-wrap:anywhere}
 .consolidation-table{table-layout:fixed;min-width:690px}
-.consolidation-table td{vertical-align:top}
+.consolidation-table td,.consolidation-table th{height:auto;min-height:0;vertical-align:top}
+.consolidation-table td{overflow-wrap:anywhere}
+.consolidation-table details{margin:0;padding:0;min-height:0}
+.consolidation-table details:not([open])>:not(summary){display:none}
+.consolidation-table details>summary{cursor:pointer}
+.consolidation-table details[open]>summary{margin-bottom:var(--fv-detail-gap)}
+.consolidation-table details ul{margin:var(--fv-detail-gap) 0;padding-left:16px}
+.consolidation-table td form{margin:0}
+.consolidation-table td .btn{white-space:normal;max-width:100%}
+.consolidation-table td code{word-break:normal}
 .consolidation-table code{display:block;white-space:normal;overflow-wrap:anywhere;margin-top:var(--fv-detail-gap);max-width:100%;font-size:11px}
 .consolidation-table .consolidation-ids a{white-space:nowrap}
 .consolidation-scope{display:block;margin-top:var(--fv-detail-gap)}
 .consolidation-table a{color:var(--teal)}
 .consolidation-table a:hover{text-decoration:underline}
-.consolidation-table th:first-child{width:24%}
-.consolidation-table th:nth-child(2){width:37%}
-.consolidation-table th:nth-child(3){width:39%}
+/* Widths must fit the actual column count; never allocate 100% to the
+   first three columns of a five-column table. */
+.consolidation-table th:first-child:nth-last-child(3){width:34%}
+.consolidation-table th:nth-child(2):nth-last-child(2){width:33%}
+.consolidation-table th:nth-child(3):last-child{width:33%}
+.consolidation-table.campaign-bridges{min-width:840px}
+.consolidation-table.campaign-bridges th:nth-child(1){width:30%}
+.consolidation-table.campaign-bridges th:nth-child(2){width:22%}
+.consolidation-table.campaign-bridges th:nth-child(3){width:15%}
+.consolidation-table.campaign-bridges th:nth-child(4){width:18%}
+.consolidation-table.campaign-bridges th:nth-child(5){width:15%}
+.consolidation-table.recommended-plan{min-width:760px}
+.consolidation-table.recommended-plan th:nth-child(1){width:34%}
+.consolidation-table.recommended-plan th:nth-child(2){width:22%}
+.consolidation-table.recommended-plan th:nth-child(3){width:18%}
+.consolidation-table.recommended-plan th:nth-child(4){width:10%}
+.consolidation-table.recommended-plan th:nth-child(5){width:16%}
 @media(max-width:890px){.consolidation-stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.consolidation-stats{gap:var(--fv-stats-gap)}.consolidation-stats .panel{padding:var(--fv-subpanel-y) var(--fv-subpanel-x)}.consolidation-stats strong{font-size:17px}}

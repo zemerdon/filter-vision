@@ -1430,7 +1430,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         except (ArchiveError, ValueError, TypeError, OSError, RecursionError):
             intelligence = None
             intelligence_issue = "Campaign evidence could not be evaluated safely. Existing rule and historical reports remain separate."
-        from .consolidation_actions import choices, unsaved_revision, replacement_options
+        from .consolidation_actions import choices, unsaved_revision, replacement_options, consolidation_plan, recommended_choices
         replacement_issue = ""
         if intelligence:
             try:
@@ -1439,7 +1439,9 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     OSError, ValueError, TypeError):
                 replacement_issue = "Protected replacement is unavailable; no existing rules changed."
             intelligence["bridge_tokens"] = [r["token"] for r in intelligence["bridges"][:40]]
-            intelligence["bulk_count"] = sum(not r["saved"] for r in choices(intelligence))
+            intelligence["consolidation_plan"] = consolidation_plan(intelligence)
+            intelligence["alternative_count"] = sum(not r["saved"] for r in choices(intelligence))
+            intelligence["bulk_count"] = len(recommended_choices(intelligence))
             intelligence["bulk_revision"] = unsaved_revision(intelligence)
             from .rule_consolidation import MAX_RULES
             intelligence["bulk_capacity"] = max(0,MAX_RULES-report["total"])
@@ -1501,11 +1503,11 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if not valid_csrf(sess,csrf):
             return invalid_csrf()
         from .campaign_intelligence import archive_report
-        from .consolidation_actions import choices, unsaved_revision
+        from .consolidation_actions import recommended_choices, unsaved_revision
         from .rule_consolidation import MAX_RULES
         try:
             report=archive_report(store)
-            available={r["token"]:r for r in choices(report) if not r["saved"]}
+            available={r["token"]:r for r in recommended_choices(report)}
             if revision!=unsaved_revision(report) or select_all not in ("","yes"):
                 return HTMLResponse("Candidates changed; refresh Consolidate Rules.",status_code=409)
             tokens=list(available) if select_all=="yes" else selected
