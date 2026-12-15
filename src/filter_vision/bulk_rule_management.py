@@ -213,7 +213,7 @@ def apply_root_bulk_rule_state(store, ids: list[dict], accounts: list[int],
 
 def delete_root_approved_rules(store, entries: list[dict], accounts: list[int],
                                *, managed_path=None, approvals_path=None,
-                               policy_loader=None) -> str:
+                               policy_loader=None, inactive_only=False) -> str:
     """Root-only removal of selected *custom* rules and their active approvals.
 
     A complete selection is checked against frozen original policy, every
@@ -269,6 +269,8 @@ def delete_root_approved_rules(store, entries: list[dict], accounts: list[int],
     approvals_before = read_approvals(ap)
     managed_before = read_managed(mp)
     approved_by_id = {item["id"]: item for item in approvals_before}
+    if inactive_only and ids.intersection(approved_by_id):
+        raise RuleManagementError("Selected disabled rule is now active",409)
     managed_by_id = {item["id"]: item for item in managed_before["custom"]}
     # Validate the complete pre-change effective custom policy, not just the
     # selected entries; never repair a corrupt unrelated approval by deleting.

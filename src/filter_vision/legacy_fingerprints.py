@@ -57,8 +57,64 @@ BAD_WORDS = (
 )
 
 
+# Shared infrastructure is not a campaign identity, even on a biased spam sample.
+# Conservative offline list; no DNS lookup or provider reputation claim.
+COMMON_DOMAINS = frozenset("""
+microsoft.com microsoftonline.com microsoftonline-p.com outlook.com outlook.office.com
+office.com office365.com office.net live.com hotmail.com msn.com windows.net
+onmicrosoft.com protection.outlook.com microsoft365.com azure.com azureedge.net
+google.com googlemail.com gmail.com googleapis.com gstatic.com googleusercontent.com
+googlegroups.com yahoo.com ymail.com aol.com icloud.com me.com mac.com
+sendgrid.net sendgrid.com mailchimp.com list-manage.com mandrillapp.com
+amazonses.com amazonaws.com mailgun.org mailgun.com postmarkapp.com
+sparkpostmail.com sparkpost.com proofpoint.com mimecast.com barracudanetworks.com
+""".split())
+COMMON_WORD = re.compile(r"(?<![a-z0-9])(?:microsoft|outlook|hotmail|office365|office-365|exchange|google|gmail|googlemail|gmailapi|sendgrid|mailchimp|amazonses|mimecast|proofpoint|barracuda|dkim|dmarc|spf|smtp|httprest|utf-8|base64|quoted-printable|multipart)(?![a-z0-9])", re.I)
+HOST_TOKEN = re.compile(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+",re.I)
+RECIPIENT_FIELDS = frozenset(("to","cc","bcc","delivered-to","envelope-to","x-envelope-to",
+    "x-original-to","original-recipient","final-recipient","apparently-to",
+    "resent-to","resent-cc","resent-bcc","x-rcpt-to","x-original-recipient"))
+
+
+def mailbox_identities(store):
+    """Local configured usernames only; never include these in report output."""
+    with store.db() as con:
+        return {str(r[0]).strip().casefold() for r in con.execute(
+            "SELECT username FROM accounts") if r[0] and "@" in str(r[0])}
+
+
+def recipient_identities(samples, own=()):
+    from email.utils import getaddresses
+    result={x.casefold() for x in own if "@" in x}
+    for sample in samples:
+        from .header_observations import _unfold_fields
+        for field,value in _unfold_fields(sample["header"]):
+            if field in RECIPIENT_FIELDS:
+                result.update(a.casefold() for _,a in getaddresses([value]) if "@" in a)
+    return result
+
+
+def noise_value(value, recipients=()):
+    text=str(value).strip().casefold()
+    if not text or text in GENERIC or COMMON_WORD.search(text):
+        return True
+    hosts=HOST_TOKEN.findall(text)
+    if any(h in COMMON_DOMAINS or any(h.endswith("."+d) for d in COMMON_DOMAINS)
+           for h in hosts):
+        return True
+    for address in recipients:
+        local,_,domain=address.rpartition("@")
+        if address in text or (len(text)>=4 and text in address) or text==domain or text=="@"+domain:
+            return True
+        # Recipient fragments from token extraction, not arbitrary substring
+        # matches against short ordinary words.
+        if len(local)>=4 and (text==local or re.search(r"(?<![a-z0-9])"+re.escape(local)+r"(?![a-z0-9])",text)):
+            return True
+    return False
+
+
 def _field_is_eligible(name: str) -> bool:
-    if name in NOISY_FIELDS or name.startswith(NOISY_PREFIXES):
+    if name in NOISY_FIELDS or name in RECIPIENT_FIELDS or name.startswith(NOISY_PREFIXES):
         return False
     return name in ELIGIBLE_NAMES or (
         name.startswith("x-") and any(word in name for word in (
@@ -151,7 +207,7 @@ def _tokens(value: str) -> set[str]:
     for n in (2, 3):
         for i in range(len(words) - n + 1):
             result.add(" ".join(words[i:i + n]))
-    return {token for token in result if _meaningful(token)}
+    return {token for token in result if _meaningful(token) and not noise_value(token)}
 
 
 def fingerprint_candidates(samples: list[dict]) -> list[dict]:

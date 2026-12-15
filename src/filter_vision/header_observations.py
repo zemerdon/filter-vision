@@ -1,8 +1,7 @@
-"""Exhaustive-but-bounded read-only observations from all available Junk headers.
+"""Noise-filtered, bounded shared campaign observations from Junk headers.
 
-Observations are not deletion recommendations. Unlike the conservative
-campaign-signature detector, this includes common transit, Microsoft/Google,
-authentication, From-domain and other broad evidence. Each observed token is
+Observations are not deletion recommendations. Generic transport, authentication
+and recipient identities are excluded from automatic findings. Each retained token is
 replayed with the exact installed matcher before advertising a disabled-draft
 option. It never invents a new wildcard matcher or changes root policy.
 """
@@ -81,14 +80,16 @@ def _risk(kind, field, value):
             "sender identity or a safe deletion condition.")
 
 
-def analyze_observations(samples, known=None):
-    """Show commonality even when there are zero safe campaign suggestions.
+def analyze_observations(samples, known=None, *, recipients=()):
+    """Show useful commonality even when there are zero narrow suggestions.
 
     Returns bounded per-session *derived* evidence; original headers remain
     transient and are discarded by caller. Reports limits explicitly.
     """
     if not 1 <= len(samples) <= 180:
         raise ValueError("Header observation sample count outside budget")
+    from .legacy_fingerprints import _field_is_eligible, noise_value, recipient_identities, _meaningful
+    recipients = recipient_identities(samples, recipients)
     known = known or set()
     support = defaultdict(set)
     max_field_limit_hit = 0
@@ -110,8 +111,7 @@ def analyze_observations(samples, known=None):
             seen.add(("field_present", field, field))
             if not value:
                 continue
-            # Even cryptographic/authentication headers remain visible as
-            # bounded observations; risk is a display label, not a filter.
+            # Collect bounded counts before excluding routine infrastructure.
             if 3 <= len(value) <= MAX_VALUE_DISPLAY:
                 seen.add(("exact_value", field, value.casefold()))
             available = TOKEN.findall(value)
@@ -128,7 +128,7 @@ def analyze_observations(samples, known=None):
                 continue
         max_token_limit_hit += int(token_limit_hit)
         domain = _sender_domain(fields)
-        if domain:
+        if domain and not noise_value(domain, recipients):
             labels = domain.split(".")
             # Include every proper subdomain prefix (not a root/wildcard).
             for count in range(1, min(len(labels) - 1, 4)):
@@ -139,10 +139,20 @@ def analyze_observations(samples, known=None):
         # headers reached field or token observation budgets.
         for item in seen:
             support[item].add(idx)
-    ranked = [
-        (key, indices) for key, indices in support.items()
-        if len(indices) >= 2
-    ]
+    repeated = [(key, indices) for key, indices in support.items() if len(indices)>=2]
+    def useful(key):
+        kind,field,value=key
+        if kind=="field_present" or noise_value(value,recipients):
+            return False
+        if kind=="sender_pattern":
+            return not any(value[1:-1] == a.rsplit("@",1)[-1].split(".")[0] for a in recipients)
+        if field not in ("from","subject") and not _field_is_eligible(field):
+            return False
+        if kind=="token" and (field=="subject" or not _meaningful(value)):
+            return False
+        return True
+    ranked = [(key,indices) for key,indices in repeated if useful(key)]
+    suppressed = len(repeated)-len(ranked)
     priority = {"sender_pattern": 0, "exact_value": 1, "token": 2, "field_present": 3}
     archived = {i for i, s in enumerate(samples) if s.get("source") == "archived"}
     ranked.sort(key=lambda x: (
@@ -150,7 +160,7 @@ def analyze_observations(samples, known=None):
         not (x[1] & archived and x[1] - archived),
         -len(x[1]), -len(x[0][2]), x[0][1], x[0][2]))
     # Guarantee every observed category a share of the bounded report.
-    # Fill spare slots by the original ranking; risk does not remove rows.
+    # Fill spare slots by the ranking after noise exclusion.
     quota = MAX_OBSERVATIONS // len(CATEGORIES)
     selected = set()
     for kind in CATEGORIES:
@@ -188,7 +198,7 @@ def analyze_observations(samples, known=None):
                         "custom_raw_header", "All raw headers", candidate_value)
             except (MatchError, ValueError, TypeError):
                 pass
-        # Display does not depend on draftability or false-positive risk.
+        # Retained evidence remains visible even without an executable matcher.
         results.append({
             "token": f"o{len(results):03d}",
             "category": kind, "title": CATEGORIES[kind],
@@ -217,13 +227,25 @@ def analyze_observations(samples, known=None):
     for group in coverage_groups.values():
         for row in group:
             row["coverage_alternatives"] = len(group)
+    # Keep two strongest alternatives per combined observed/replayed set.
+    # Count alternatives explicitly, so the owner sees why the list shrank.
+    original_count=len(results)
+    retained=[]
+    for group in coverage_groups.values():
+        group.sort(key=lambda r:(not r["can_save"],r["already_saved"],
+                                  priority[r["category"]],-len(r["value"]),r["field"],r["value"]))
+        retained.extend(group[:2])
+    retained_ids={r["token"] for r in retained}
+    results=[r for r in results if r["token"] in retained_ids]
     kinds = {
         key: sum(r["category"] == key for r in results)
         for key in CATEGORIES
     }
     return {
         "items": results, "total": len(ranked),
-        "truncated": len(ranked) > len(results),
+        "truncated": len(ranked) > original_count,
+        "suppressed": suppressed, "grouped_away": original_count-len(results),
+        "raw_total": len(repeated),
         "field_budget_hit_samples": max_field_limit_hit,
         "token_budget_hit_samples": max_token_limit_hit,
         "categories": kinds, "limit": MAX_OBSERVATIONS,

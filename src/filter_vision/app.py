@@ -1300,7 +1300,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         deletable_ids = set()
         if not activation_error:
             deletable_ids = {r["id"] for r in rules
-                             if r["kind"] != "legacy_raw_header"
+                             if r["id"] not in legacy_ids and r["kind"] != "legacy_raw_header"
                              and r["kind"] in DRAFT_KINDS
                              and r["enabled"] == 0 and r["action"] == "draft"
                              and r["id"] not in scope_ids}
@@ -1347,6 +1347,12 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 "whose approvals could not be verified. Nothing was deleted. "
                 "Original signatures remain recoverable; use Disable "
                 "selected to stop their filtering.")
+        if request.query_params.get("bulk_error") == "disabled_changed":
+            bulk_failed = True
+            bulk_message = "A selected disabled rule is now active or unavailable. Nothing was deleted. Review the current selection."
+        if request.query_params.get("bulk_error") == "selection":
+            bulk_failed = True
+            bulk_message = "Select between 1 and 64 distinct rules before using a bulk action. Nothing was changed."
         done = request.query_params.get("bulk_done","")
         count = request.query_params.get("count","")
         if done in ("deleted","duplicated") and count.isdecimal() and 0 < int(count) <= MAX_RULES_BULK:
@@ -1359,7 +1365,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if batch and batch["batch_id"] == bulk_id:
             last = control["last_action"]
             matches = (last.get("batch_id") == batch["batch_id"]
-                       and last.get("action") == "rules-" + batch["action"])
+                       and (last.get("action") == "rules-" + batch["action"] or
+                            (batch["action"] == "delete" and last.get("action") == "rules-delete-disabled")))
             if matches and last.get("state") == "success":
                 if batch["action"] == "delete":
                     # Deletion success includes root-policy approval and
@@ -1393,7 +1400,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                       control=control, change_result=result,
                       change_waiting=waiting or bulk_waiting,
                       bulk_message=bulk_message, bulk_failed=bulk_failed,
-                      deletable_ids=deletable_ids)
+                      deletable_ids=deletable_ids,
+                      disabled_deletable_ids=deletable_ids-set(approved_ids)-set(custom_active))
 
 
     @app.get("/rules/consolidate", response_class=HTMLResponse)
@@ -1430,11 +1438,17 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         except (ArchiveError, ValueError, TypeError, OSError, RecursionError):
             intelligence = None
             intelligence_issue = "Campaign evidence could not be evaluated safely. Existing rule and historical reports remain separate."
-        from .consolidation_actions import choices, unsaved_revision, replacement_options, consolidation_plan, recommended_choices
+        from .consolidation_actions import choices, unsaved_revision, replacement_options, consolidation_plan, recommended_choices, ready_plan
         replacement_issue = ""
         if intelligence:
             try:
                 replacement_options(store,intelligence)
+                groups,revision=ready_plan(store,intelligence)
+                intelligence["ready_groups"]=groups
+                intelligence["ready_revision"]=revision
+                intelligence["ready_count"]=sum(len(g["ids"]) for g in groups)
+                with store.db() as con:
+                    intelligence["rule_labels"]={r["id"]:r["label"] for r in con.execute("SELECT id,label FROM rules")}
             except (RuleManagementError, LiveSafetyError, ActivationError, ManagedError,
                     OSError, ValueError, TypeError):
                 replacement_issue = "Protected replacement is unavailable; no existing rules changed."
@@ -1450,7 +1464,7 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         if re.fullmatch(r"[a-f0-9]{24}",batch):
             control=control_view(store.directory)
             last=control["last_action"]
-            if last.get("batch_id")==batch and last.get("action")=="rules-replace":
+            if last.get("batch_id")==batch and last.get("action") in ("rules-replace","rules-replace-all"):
                 replacement_status=last.get("detail","Replacement status unavailable")
             elif control["request_pending"]:
                 replacement_status="Replacement queued; refresh to verify protected result."
@@ -1522,7 +1536,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
 
     @app.post("/rules/consolidate/replace", response_class=HTMLResponse)
     def consolidation_replace(request: Request, csrf: str = Form(""), token: str = Form(""),
-                              reviewed: str = Form(""), selected_old: list[str] = Form([])):
+                              reviewed: str = Form(""), selected_old: list[str] = Form([]),
+                              select_all_old: str = Form("")):
         sess, denial = guard(request)
         if denial:
             return denial
@@ -1531,14 +1546,15 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
         from .campaign_intelligence import archive_report
         from .consolidation_actions import replacement_options,snapshot,choices
         try:
-            if not selected_old or len(selected_old)>MAX_RULES_BULK or any(
+            if select_all_old not in ("","yes") or (not selected_old and select_all_old!="yes") or len(selected_old)>MAX_RULES_BULK or any(
                     not x.isascii() or not x.isdecimal() or len(x)>19 for x in selected_old):
                 return HTMLResponse("Select existing rules to disable.",status_code=400)
-            ids=validate_ids([int(x) for x in selected_old])
+            ids=validate_ids([int(x) for x in selected_old]) if select_all_old!="yes" else []
             report=archive_report(store)
             replacement_options(store,report)
             row=next((r for r in choices(report) if r["token"]==token),None)
             candidate=(row or {}).get("replacement")
+            if candidate and select_all_old=="yes": ids=validate_ids(candidate["ids"])
             if not candidate or reviewed!=candidate["snapshot"] or not set(ids)<=set(candidate["ids"]):
                 return HTMLResponse("Replacement evidence or protected rule state changed; refresh.",status_code=409)
             control=control_view(store.directory)
@@ -1560,30 +1576,63 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 ManagedError, ControlError, OSError, ValueError, TypeError):
             return HTMLResponse("Replacement rejected; refresh and review protected rules.",status_code=409)
 
+    @app.post("/rules/consolidate/replace-all", response_class=HTMLResponse)
+    def consolidation_replace_all(request: Request, csrf: str = Form(""), revision: str = Form("")):
+        sess,denial=guard(request)
+        if denial:return denial
+        if not valid_csrf(sess,csrf):return invalid_csrf()
+        from .campaign_intelligence import archive_report
+        from .consolidation_actions import replacement_options,ready_plan
+        try:
+            report=archive_report(store)
+            replacement_options(store,report)
+            groups,current=ready_plan(store,report)
+            if not groups or revision!=current:
+                return HTMLResponse("Recommended replacements changed; refresh.",status_code=409)
+            control=control_view(store.directory)
+            if not control["control_installed"] or control["request_pending"] or control["scan_running"]:
+                return HTMLResponse("Protected control unavailable or busy.",status_code=409)
+            entries=[e for group in groups for e in group["entries"]]
+            replacements=[{k:g[k] for k in ("id","snapshot","ids")} for g in groups]
+            accounts=sorted(load_policy()["accounts"])
+            batch=secrets.token_hex(12)
+            if not request_rules_bulk(store.directory,entries,accounts,"rules-replace-all",batch,replacements=replacements):
+                return HTMLResponse("Another protected action is pending.",status_code=409)
+            store.audit("consolidation_replace_all_queued",f"groups={len(groups)} count={len(entries)}")
+            return RedirectResponse(f"/rules/consolidate?replacement={batch}",status_code=303)
+        except (RuleManagementError, ArchiveError, LiveSafetyError, ActivationError,
+                ManagedError, ControlError, OSError, ValueError, TypeError):
+            return HTMLResponse("Replacement rejected; refresh and review protected rules.",status_code=409)
+
     @app.post("/rules/bulk", response_class=HTMLResponse)
     def rules_bulk_action(request: Request, csrf: str = Form(""),
                           selected: list[str] = Form([]),
                           select_all: str = Form(""),
-                          operation: str = Form("")):
+                          operation: str = Form(""), disabled_only: str = Form("")):
         sess, denial = guard(request)
         if denial:
             return denial
         if not valid_csrf(sess, csrf):
             return invalid_csrf()
         if operation not in ("delete","duplicate","enable","disable") or (
-                select_all not in ("","yes")):
+                select_all not in ("","yes") or disabled_only not in ("","yes")):
             return HTMLResponse("Invalid bulk rule operation", status_code=400)
         try:
+            if disabled_only == "yes" and select_all == "yes":
+                return RedirectResponse("/rules?bulk_error=selection",status_code=303)
             if select_all == "yes":
                 with store.db() as con:
                     ids = [int(row[0]) for row in con.execute(
                         "SELECT id FROM rules ORDER BY id DESC")]
             else:
-                if not selected or len(selected) > MAX_RULES_BULK or any(
-                        not v.isdecimal() or not 1 <= int(v) < 2**63
+                if not selected or len(selected)>MAX_RULES_BULK:
+                    return RedirectResponse("/rules?bulk_error=selection",status_code=303)
+                if any(not v.isascii() or not v.isdecimal() or len(v)>19 or not 1 <= int(v) < 2**63
                         for v in selected):
                     return HTMLResponse("Invalid selected rule IDs", status_code=400)
                 ids = [int(i) for i in selected]
+            if len(ids)>MAX_RULES_BULK or not ids:
+                return RedirectResponse("/rules?bulk_error=selection",status_code=303)
             validate_ids(ids)
             if operation == "delete":
                 with store.db() as con:
@@ -1598,6 +1647,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                 # its existing atomic draft_guard. Any root-managed custom
                 # selection must instead be processed and verified by root.
                 approved = {x["id"] for x in read_approvals()}
+                if disabled_only=="yes" and approved.intersection(ids):
+                    return RedirectResponse("/rules?bulk_error=disabled_changed",status_code=303)
                 managed = read_managed()
                 root_managed = approved | {x["id"] for x in managed["custom"]}
                 if not any(rid in root_managed for rid in ids):
@@ -1614,7 +1665,8 @@ def create_app(data_dir: str | Path | None = None) -> FastAPI:
                     for source in sources]
                 batch_id = secrets.token_hex(12)
                 if not request_rules_bulk(
-                        store.directory, entries, accounts, "rules-delete", batch_id):
+                        store.directory, entries, accounts,
+                        "rules-delete-disabled" if disabled_only=="yes" else "rules-delete", batch_id):
                     return RedirectResponse("/rules?bulk_error=protected", status_code=303)
                 app.state.analysis_memory.set_rules_batch(sess["csrf"], {
                     "batch_id": batch_id, "ids": ids,

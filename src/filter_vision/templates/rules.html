@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block title %}Rules{% endblock %}
-{% block extra_head %}{% if change_waiting %}<meta http-equiv="refresh" content="2">{% endif %}<script src="/static/rule-select.js?v=3" defer></script>{% endblock %}
+{% block extra_head %}{% if change_waiting %}<meta http-equiv="refresh" content="2">{% endif %}<script src="/static/rule-select.js?v=4" defer></script>{% endblock %}
 {% block content %}
 <div class="heading">
   <div>
@@ -31,9 +31,12 @@
   {% if rules %}
   <form id="rules-bulk-form" data-rule-list method="post" action="/rules/bulk">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="disabled_only" value="">
   </form>
   <div class="rules-bulk-toolbar">
     <div class="rules-bulk-buttons">
+      <button class="btn small-btn" type="button" data-select-disabled="rules-bulk-form"
+              {% if activation_error or not disabled_deletable_ids %}disabled{% endif %}>Select all disabled ({{ disabled_deletable_ids|length }})</button>
       <button class="btn small-btn danger-btn" type="submit" name="operation" value="delete"
               form="rules-bulk-form" data-rule-delete="rules-bulk-form"
               title="Delete selected custom rules, including active ones, through protected root approval">Delete selected</button>
@@ -53,7 +56,7 @@
   <p class="muted small" id="rules-delete-note" data-rule-delete-note="rules-bulk-form"
      role="status" aria-live="polite">Delete selected removes chosen custom rules, including active rules, after root-controlled
      approval revocation. The original 22 imported signatures remain recoverable and cannot be erased.</p>
-  <p class="muted small">Bulk actions support up to 64 selected rules. Bulk Delete is all-or-nothing; the service confirms deletion before reporting success.
+  <p class="muted small">Select disabled selects inactive custom rules for removal (up to 64 per batch); protected original signatures are excluded. Bulk actions support up to 64 selected rules. Bulk Delete is all-or-nothing; the service confirms deletion before reporting success.
   Duplicates are inactive copies. Enable and Disable use protected root-controlled approval.</p>
   <div class="table-wrap rules-table-wrap">
     <table class="rules-table saved-rules-table">
@@ -69,6 +72,7 @@
           <td data-label="Select" class="rule-select-cell"><label class="junk-checkbox">
             <input type="checkbox" form="rules-bulk-form" name="selected" value="{{ r.id }}"
                    data-deletable="{{ 'yes' if r.id in deletable_ids else 'no' }}"
+                   data-inactive="{{ 'yes' if not activation_error and r.id not in approved_ids and r.id not in custom_active else 'no' }}"
                    aria-label="Select rule #{{ r.id }}">
           </label></td>
           <td data-label="ID">#{{ r.id }}</td>

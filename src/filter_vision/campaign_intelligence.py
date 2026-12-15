@@ -10,7 +10,7 @@ import re
 from .analysis import validate_rule, suggestions, inspect_eml, candidate_signature
 from .domain_family import parent_domain
 from .live_matching import matches, MatchError, needs_body, prepare_header
-from .legacy_fingerprints import _field_is_eligible, _tokens
+from .legacy_fingerprints import _field_is_eligible, _tokens, noise_value, recipient_identities, mailbox_identities
 from .header_observations import _unfold_fields
 
 MAX_SAMPLES = 180
@@ -92,9 +92,10 @@ def plan(rows, target, *, body=False):
                 items=items)
 
 
-def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
+def report(samples, active=None, known=(), *, extra=(), extract_fragments=True, recipients=()):
     if not 1 <= len(samples) <= MAX_SAMPLES:
         raise ValueError("Campaign sample limit")
+    recipients=recipient_identities(samples, recipients)
     # Only report locally-derived bounded values, not raw bytes.
     parsed = [inspect_eml("sample.eml", s.get("mime") or s["header"]+b"\r\n\r\n") for s in samples]
     samples = [dict(s, _hosts=set(x["click_hosts"]), _raw_lower=s["header"].decode("utf-8","replace").lower(),
@@ -103,6 +104,7 @@ def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
     candidates = {}
     support_count = defaultdict(set)
     def add(kind, field, val, indices=()):
+        if noise_value(val,recipients):return
         try:
             val = validate_rule(kind, field, val)
         except (ValueError, TypeError):
@@ -184,14 +186,14 @@ def report(samples, active=None, known=(), *, extra=(), extract_fragments=True):
     for i,x in enumerate(parsed):
         subject = re.sub(r"\b(?:[a-f0-9]{12,}|\d+)\b","<id>",x["subject"].casefold())
         subject = re.sub(r"\s+"," ",subject).strip()
-        if len(subject)>=10: patterns[("Subject template",subject)].add(i)
+        if len(subject)>=10 and not noise_value(subject,recipients): patterns[("Subject template",subject)].add(i)
         local = x["sender"].split("@")[0]
-        if len(local)>=4:
+        if len(local)>=4 and not noise_value(x["sender"],recipients):
             patterns[("Sender local pattern",re.sub(r"\d+","<id>",local))].add(i)
         for host in x["click_hosts"]:
-            patterns[("HTML link host",host)].add(i)
+            if not noise_value(host,recipients):patterns[("HTML link host",host)].add(i)
     for token, idx in support.items():
-        if len(idx)>=2: patterns[("Uncommon header fragment",token)].update(idx)
+        if len(idx)>=2 and not noise_value(token,recipients): patterns[("Uncommon header fragment",token)].update(idx)
     clusters = []
     # Two independent signal families required; avoid chaining weak edges.
     repeated = sorted(((k,v) for k,v in patterns.items() if len(v)>=2),
@@ -313,7 +315,7 @@ def archive_report(store):
     with store.db() as c:
         account_ids={r[0] for r in c.execute("SELECT id FROM accounts")}
     verified, active = _active_policy(store,sorted(account_ids | {s["account_id"] for s in samples}))
-    result = report(samples, active if verified else None, known)
+    result = report(samples, active if verified else None, known, recipients=mailbox_identities(store))
     result["archive_count"] = len(entries)
     result["retained_count"] = sum(s.get("source")=="retained_unmatched" for s in samples)
     result["retention_stats"] = retention_stats

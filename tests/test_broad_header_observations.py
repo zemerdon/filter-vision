@@ -30,7 +30,7 @@ def item(i, domain, *, account=1, source="current", google=False):
     }
 
 
-def test_all_risky_commonalities_visible_with_no_narrow_campaign_groups(
+def test_generic_metadata_excluded_but_rotating_sender_pattern_retained(
         app, monkeypatch):
     import filter_vision.header_discovery as hd
     monkeypatch.setattr(hd, "_active_policy", lambda *args:(False,{}))
@@ -52,13 +52,10 @@ def test_all_risky_commonalities_visible_with_no_narrow_campaign_groups(
                         "pattern":"@qaz."}, x["header"]) for x in samples[:2])
     assert not matches({"kind":"custom_raw_header","field":"All raw headers",
                         "pattern":"@qaz."}, samples[2]["header"])
-    assert any(x["category"]=="token" and "gmailapi.google.com" in x["value"]
-               and x["count"]==2 for x in broad["items"])
-    assert any(x["category"]=="field_present" and x["field"]=="received"
-               for x in broad["items"])
-    assert any(x["category"]=="field_present"
-               and x["field"]=="authentication-results" and x["count"]==3
-               for x in broad["items"])
+    assert not any("gmailapi.google.com" in x["value"] or
+                   x["field"] in ("received","authentication-results","x-ms-exchange-organization-scl")
+                   for x in broad["items"])
+    assert broad["suppressed"] > 0
     assert len(broad["items"]) <= 240
     assert not any("header" in sample for sample in report["samples"])
 
@@ -146,7 +143,7 @@ def test_archived_history_joins_fresh_junk_in_real_scan_route(
     assert found["count"]==3 and found["archived_matches"]==1
     page=client.get("/analyze/headers")
     assert page.status_code==200
-    assert "All shared header qualities" in page.text
+    assert "Useful shared header qualities" in page.text
     assert "@qaz." in page.text
     assert "2 current Junk" in page.text and "1 archived" in page.text
     # Observe and draft broad match without changing any root approval.
@@ -175,7 +172,7 @@ def test_header_observation_output_limited_not_silently_claimed_exhaustive():
     assert result["field_budget_hit_samples"]==4
     assert len(result["items"]) <= 240
     assert result["total"] >= len(result["items"])
-    assert result["truncated"] is (result["total"] > len(result["items"]))
+    assert result["truncated"] is (result["total"] > len(result["items"])+result["grouped_away"])
 
 
 def test_broad_draft_replays_entire_sample_without_mislabeling_observations():
@@ -216,3 +213,44 @@ def test_rule_pair_counts_exclusive_coverage_and_respects_account_scope(app, mon
     monkeypatch.setattr(hd, "_active_policy", lambda *args: (False, {}))
     unverified = analyze_samples(samples, app.state.store, [])
     assert not unverified["co_matched_rules"] and not unverified["rule_coverage"]
+
+def test_configured_recipient_and_provider_noise_excluded_everywhere(app, monkeypatch):
+    import filter_vision.header_discovery as hd
+    from filter_vision.campaign_intelligence import report
+    from filter_vision.legacy_fingerprints import noise_value
+    monkeypatch.setattr(hd,"_active_policy",lambda *args:(False,{}))
+    with app.state.store.db() as c:
+        c.execute("INSERT INTO accounts(id,label,provider,host,port,username,folder,interval_minutes,created_at) VALUES(1,'Test','outlook','outlook.office365.com',993,'private.owner@example.net','Junk',30,1)")
+    samples=[item(i,f"qaz.rotating{i}.example",google=True) for i in (1,2,3)]
+    for sample in samples:
+        sample["header"]+=b"\r\nTo: Private <private.owner@example.net>\r\nX-Original-To: alias@sample.test\r\nX-Campaign-ID: private.owner@example.net\r\nX-Feedback-ID: alias@sample.test\r\nX-Relaying-Domain: smtp.sendgrid.net\r\nX-Campaign-Source: unique-campaign-4477"
+        sample["evidence"]=inspect_eml("sample.eml",sample["header"]+b"\r\n\r\n")["raw_header_evidence"]
+        sample["mime"]=sample["header"]+b"\r\nContent-Type: text/html\r\n\r\n<a href='https://www.google.com'>Google</a><a href='https://promo.campaign-example.com'>offer</a>"
+    result=analyze_samples(samples,app.state.store,[])
+    for row in result["observations"]["items"]+result["groups"]+result["campaign"]["rows"]:
+        assert not noise_value(row["value"],{"private.owner@example.net","alias@sample.test"}),row
+        assert row.get("field","").lower() not in ("to","x-original-to","received")
+    assert any(row["value"]=="@qaz." for row in result["observations"]["items"])
+    assert any("unique-campaign-4477" in row["value"] for row in result["groups"])
+    campaign=report(samples,recipients={"private.owner@example.net"})
+    assert not any(r["value"]=="www.google.com" for r in campaign["rows"])
+    assert any(r["value"]=="promo.campaign-example.com" for r in campaign["rows"])
+    assert noise_value("microsoft-not-a-real-provider.example")
+    assert not noise_value("unrelated-googleish.example")
+
+
+def test_plain_standard_headers_alone_do_not_create_observations():
+    samples=[]
+    for i in (1,2):
+        samples.append({"header": (f"From: Person{i} <person{i}@gmail.com>\r\nTo: owner@example.net\r\nSubject: Individual note {i}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nReceived: from smtp.gmail.com\r\nX-MS-Exchange-Organization-SCL: 9").encode()})
+    result=analyze_observations(samples)
+    assert not result["items"] and result["suppressed"]>0
+
+
+def test_noise_exclusion_is_discovery_only_not_existing_matcher_validation():
+    from filter_vision.legacy_fingerprints import noise_value
+    marker="relay.sendgrid.net"
+    assert noise_value(marker)
+    assert validate_rule("raw_header_contains","All raw headers",marker)==marker
+    assert matches(dict(kind="raw_header_contains",field="All raw headers",pattern=marker),
+                   b"X-Relaying-Domain: relay.sendgrid.net")

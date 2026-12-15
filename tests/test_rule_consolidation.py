@@ -130,7 +130,7 @@ def test_rules_button_and_readonly_route_with_no_root_policy(client, app):
     assert '<script>alert(' not in html
     assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
     assert 'action="/rules/consolidate"' not in html
-    assert 'href="/static/rule-consolidation.css?v=2"' in html
+    assert 'href="/static/rule-consolidation.css?v=3"' in html
     assert "script-src 'self'" in response.headers["content-security-policy"]
     assert client.post("/rules/consolidate").status_code == 405
     with app.state.store.db() as c:

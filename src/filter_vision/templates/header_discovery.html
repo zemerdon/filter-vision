@@ -62,7 +62,7 @@
 </div>{% endif %}
 <div class="header-discovery-stats">
   <div class="panel"><span class="muted small">Headers compared</span><strong>{{ report.total }}</strong><span class="muted small">{{ report.live_sample_count }} current · {{ report.archived_sample_count }} archived</span></div>
-  <div class="panel"><span class="muted small">All shared observations</span><strong>{{ report.observations.total }}</strong><span class="muted small">{{ report.observations["items"]|length }} shown</span></div>
+  <div class="panel"><span class="muted small">Useful shared observations</span><strong>{{ report.observations.total }}</strong><span class="muted small">{{ report.observations["items"]|length }} shown</span></div>
   <div class="panel"><span class="muted small">Narrow signature suggestions</span><strong>{{ report.groups|length }}</strong></div>
   <div class="panel"><span class="muted small">Legitimate controls</span><strong>{{ report.controls_checked }}</strong></div>
   <div class="panel"><span class="muted small">Active policy</span>
@@ -130,10 +130,10 @@
 </div>
 {% else %}<p class="muted small">Additional campaign replay is limited to scans of at most 60 headers / 8 MiB. All ordinary header findings remain available below.</p>{% endif %}
 <div class="panel" id="all-common-header-qualities">
-  <h2>All shared header qualities <span class="pill">{{ report.observations["items"]|length }} shown</span></h2>
-  <p class="muted">Includes sender-label patterns, Microsoft/Google transport,
-    authentication fields, common header names and repeated values.
-    <strong>None are hidden because of false-positive risk.</strong>
+  <h2>Useful shared header qualities <span class="pill">{{ report.observations["items"]|length }} shown</span></h2>
+  <p class="muted">Includes distinctive sender-label patterns and repeated campaign evidence.
+    Ordinary transport, authentication, provider infrastructure, recipient identifiers
+    and generic header names are excluded from automatic suggestions.
     This is observed evidence, not a safety or ownership claim.
     Broad saved drafts use the existing case-insensitive literal raw-header
     matcher, which can match anywhere in the message headers.</p>
@@ -142,9 +142,10 @@
       <span class="pill">{{ kind|replace("_", " ")|title }}: {{ count }}</span>
     {% endfor %}
   </div>
+  <p class="muted small">{{ report.observations.suppressed }} ordinary or recipient-related observations excluded; {{ report.observations.grouped_away }} overlapping alternatives condensed. Original archived headers remain available for inspection.</p>
   {% if report.observations.truncated %}
-    <p class="muted small">{{ report.observations.total }} common observations;
-      showing up to {{ report.observations.limit }} ranked entries per scan, balanced across observation categories.</p>
+    <p class="muted small">{{ report.observations.total }} useful observations before grouping;
+      reviewing up to {{ report.observations.limit }} ranked entries per scan, balanced across observation categories.</p>
   {% endif %}
   {% if report.observations.field_budget_hit_samples or report.observations.token_budget_hit_samples %}
     <p class="muted small">Evidence limits reached on
@@ -214,8 +215,7 @@
         </tr>
       {% endfor %}</tbody></table></div>
   {% else %}
-    <p class="muted">No repeated header observations across these samples.
-      This is possible when just one message is available.</p>
+    <p class="muted">No distinctive repeated header observations remain after filtering common mail metadata.</p>
   {% endif %}
 </div>
 <div class="panel">
@@ -306,7 +306,7 @@
   </div>
   {% else %}
   <p class="muted">No narrow campaign-specific suggestion found.
-    See <a href="#all-common-header-qualities">All shared header qualities</a>
+    See <a href="#all-common-header-qualities">Useful shared header qualities</a>
     for broader and risky similarities the old detector did not report.</p>
   {% endif %}
 </div>

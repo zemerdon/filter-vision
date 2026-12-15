@@ -57,10 +57,12 @@ def test_rules_page_checkboxes_and_aligned_action_slots(signed_in,app):
     assert 'action="/rules/24/duplicate"' not in html
     assert 'action="/rules/24/toggle"' not in html
     assert 'class="rule-manage-cell"' in html
-    assert 'src="/static/rule-select.js?v=3"' in html
+    assert 'src="/static/rule-select.js?v=4"' in html
     assert 'data-rule-delete="rules-bulk-form"' in html
     assert 'data-rule-delete-note="rules-bulk-form"' in html
     assert 'data-deletable="yes"' in html
+    assert 'data-inactive="yes"' in html
+    assert "Select all disabled (1)" in html
 
 
 def test_bulk_duplicate_and_delete_are_atomic_on_ineligible_rules(app):
@@ -148,6 +150,11 @@ def test_active_custom_delete_queues_root_and_no_ui_direct_mutation(
     assert 'name="selected" value="38"\n                   data-deletable="yes"' in html
     assert 'name="selected" value="39"\n                   data-deletable="yes"' in html
     assert 'data-rule-delete="rules-bulk-form"' in html
+    assert 'Select all disabled (1)' in html
+    blocked=client.post("/rules/bulk",data={"csrf":csrf,"selected":["39"],"operation":"delete","disabled_only":"yes"},follow_redirects=False)
+    assert blocked.status_code==303 and blocked.headers["location"]=="/rules?bulk_error=disabled_changed"
+    assert 'value="38"\n                   data-deletable="yes"\n                   data-inactive="yes"' in html
+    assert 'value="39"\n                   data-deletable="yes"\n                   data-inactive="no"' in html
     with app.state.store.db() as con:
         before = [dict(x) for x in con.execute("SELECT * FROM rules ORDER BY id")]
     res = client.post("/rules/bulk", data={
@@ -315,13 +322,15 @@ const control=(name)=>({
 const master=control('select_all');
 const boxes=Array.from({length:3},(_,i)=>({
   ...control('selected'),
-  dataset:{deletable:i===1?'no':'yes'}
+  dataset:{deletable:i===1?'no':'yes',inactive:i===2?'no':'yes'}
 }));
-const form={id:'rules-bulk-form',elements:[master,...boxes],callbacks:{},
+const disabledOnly={name:'disabled_only',value:''};
+const form={id:'rules-bulk-form',elements:[master,disabledOnly,...boxes],callbacks:{},
   addEventListener(n,fn){this.callbacks[n]=fn}};
 const status={textContent:''};
 const deleteButton={disabled:false};
 const deleteNote={textContent:''};
+const disabledSelector=control('select_disabled');
 const document={
   addEventListener(n,fn){assert.strictEqual(n,'DOMContentLoaded');fn();},
   querySelectorAll(s){
@@ -333,6 +342,7 @@ const document={
     if(s==='[data-rule-count="rules-bulk-form"]')return status;
     if(s==='[data-rule-delete="rules-bulk-form"]')return deleteButton;
     if(s==='[data-rule-delete-note="rules-bulk-form"]')return deleteNote;
+    if(s==='[data-select-disabled="rules-bulk-form"]')return disabledSelector;
     throw Error(s);
   }
 };
@@ -355,7 +365,38 @@ boxes[1].checked=true;boxes[1].fire('change');
 assert(master.checked&&!master.indeterminate&&deleteButton.disabled);
 master.checked=false;master.fire('change');
 assert(boxes.every(b=>!b.checked)&&deleteButton.disabled);
+disabledSelector.fire('click');
+assert(boxes[0].checked&&!boxes[1].checked&&!boxes[2].checked&&!deleteButton.disabled);
+assert(disabledOnly.value==='yes');
+boxes[2].checked=true;boxes[2].fire('change');
+assert(disabledOnly.value==='');
+master.checked=true;master.fire('change');
+form.callbacks.submit();
+assert(!master.checked&&boxes.every(b=>b.checked));
 console.log('Rules bulk selection and protected delete guard PASS');
 """
     result=subprocess.run(["node","-e",code,js],check=True,capture_output=True,text=True)
     assert "Rules bulk selection and protected delete guard PASS" in result.stdout
+
+
+def test_empty_and_oversized_selection_returns_to_rules(signed_in,app):
+    client,csrf=signed_in
+    for selected in ([],[str(i) for i in range(1,66)]):
+        result=client.post("/rules/bulk",data={"csrf":csrf,"selected":selected,"operation":"disable"},follow_redirects=False)
+        assert result.status_code==303
+        assert result.headers["location"]=="/rules?bulk_error=selection"
+        assert "Nothing was changed" in client.get(result.headers["location"]).text
+    with app.state.store.db() as c:
+        assert c.execute("SELECT COUNT(*) FROM rules").fetchone()[0]==0
+
+
+def test_empty_or_oversized_bulk_selection_returns_rules_page(signed_in,app):
+    client,csrf=signed_in
+    for operation in ("disable","delete","enable","duplicate"):
+        for selected in ([],[str(i) for i in range(1,66)]):
+            response=client.post("/rules/bulk",data={"csrf":csrf,"operation":operation,
+                                 "selected":selected},follow_redirects=False)
+            assert response.status_code==303
+            assert response.headers["location"]=="/rules?bulk_error=selection"
+    page=client.get("/rules?bulk_error=selection")
+    assert page.status_code==200 and "Select between 1 and 64 distinct rules" in page.text

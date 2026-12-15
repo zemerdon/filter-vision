@@ -146,6 +146,7 @@ def replacement_options(store, report):
               for r in (active[aid][rid] for aid in accounts)}
         if len(keys)==1: identities.setdefault(keys.pop(),rid)
     for row in choices(report):
+        row.pop("replacement",None)
         rid=identities.get(candidate_signature(row["kind"],row["field"],row["value"]))
         old=sorted((set(row["replacement_ids"]) & common)-{rid})
         if rid is None or not old or row["unknown"]:
@@ -153,10 +154,49 @@ def replacement_options(store, report):
         # The evaluated report must still describe these effective sources.
         expected=report.get("active_fingerprints",{})
         if any(expected.get(str(i))!=fingerprint(active[aid][i])
-               for aid in accounts for i in old):
+               for aid in accounts for i in old+[rid]):
             continue
         digest,_=snapshot(store,rid,old,accounts,policy=policy,active=active)
         row["replacement"]=dict(id=rid,ids=old,snapshot=digest)
+
+
+def ready_plan(store, report):
+    """Only mutually disjoint, fully active recommended replacement blocks."""
+    groups=[]
+    if not report or not report.get("verified"):return groups,""
+    plan=consolidation_plan(report)
+    accounts=sorted(load_policy()["accounts"])
+    for item in plan["items"]:
+        candidate=item["candidate"].get("replacement")
+        if not candidate or candidate["id"]!=item["keep_id"]:
+            continue
+        ids=item["retire_ids"]
+        if not set(ids)<=set(candidate["ids"]):continue
+        digest,entries=snapshot(store,candidate["id"],ids,accounts)
+        groups.append(dict(id=candidate["id"],snapshot=digest,ids=ids,entries=entries))
+    if sum(len(g["ids"]) for g in groups)>MAX_RULES_BULK:
+        return [],""
+    revision=hashlib.sha256(json.dumps(groups,separators=(",",":")).encode()).hexdigest()
+    return groups,revision
+
+
+def retire_all(store, groups, entries, accounts):
+    """Validate every replacement before one protected bulk-disable action."""
+    from .control import _validate_replacement_groups
+    _validate_replacement_groups({"replacements":groups,"entries":entries})
+    by_id={e["id"]:e for e in entries}
+    for group in groups:
+        actual,verified=snapshot(store,group["id"],group["ids"],accounts)
+        if actual!=group["snapshot"] or verified!=[by_id[i] for i in sorted(group["ids"])]:
+            raise RuleManagementError("Replacement or existing rule changed")
+    result=apply_root_bulk_rule_state(store,entries,accounts,False)
+    policy=load_policy()
+    keep={g["id"] for g in groups}
+    for aid in accounts:
+        active={r["id"] for r in _active_rules(store,aid,policy)[1]}
+        if not keep<=active or active.intersection(by_id):
+            raise RuleManagementError("Replacement state not confirmed; review Rules")
+    return result+"; all replacement rules remain active"
 
 
 def retire(store, replacement_id, entries, accounts, expected):

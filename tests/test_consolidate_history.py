@@ -123,6 +123,8 @@ def test_existing_header_scan_may_return_to_consolidate_without_new_network_path
         items=[]
         for idx in range(2):
             head, mime=archived_message(idx+account["id"]*10)
+            head += b"X-Campaign-ID: campaign-sentinel-2026-stable\r\n"
+            mime = head+b"\r\nSynthetic body"
             info=inspect_eml("fake.eml",mime)
             items.append({
                 "header":head,"evidence":info["raw_header_evidence"],
@@ -139,7 +141,7 @@ def test_existing_header_scan_may_return_to_consolidate_without_new_network_path
     page=client.get("/rules/consolidate")
     assert "4 current Junk" in page.text
     assert "0 archived confirmed deletions" in page.text
-    assert "Broad qualities shared across current and archived spam" in page.text
+    assert "Useful qualities shared across current and archived spam" in page.text
     assert "campaign-sentinel-2026-stable" in page.text
     assert "Current rule policy" in page.text or "current root-approved policy" in page.text
     again=client.post("/analyze/headers/discover",data={

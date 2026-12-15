@@ -37,15 +37,21 @@ document.addEventListener("DOMContentLoaded", () => {
     const status = document.querySelector('[data-rule-count="' + form.id + '"]');
     const deleteButton = document.querySelector('[data-rule-delete="' + form.id + '"]');
     const deleteNote = document.querySelector('[data-rule-delete-note="' + form.id + '"]');
+    const disabledOnly = controls.find(el => el.name === "disabled_only");
+    const disabledSelector = document.querySelector('[data-select-disabled="' + form.id + '"]');
+    const actions = controls.filter(el => el.name === "operation" && el.value !== "delete");
+    const initiallyDisabled = new Map(actions.map(el => [el, el.disabled]));
     if (!master || !boxes.length) return;
     const update = () => {
       const checked = boxes.filter(el => el.checked);
       const selected = checked.length;
+      if (disabledOnly && checked.some(el => el.dataset?.inactive !== "yes" || el.dataset?.deletable !== "yes")) disabledOnly.value = "";
       const importedCount = checked.filter(el => !el.dataset ||
         el.dataset.deletable !== "yes").length;
       master.checked = selected === boxes.length;
       master.indeterminate = selected > 0 && selected < boxes.length;
       if (status) status.textContent = selected + " of " + boxes.length + " rules selected";
+      actions.forEach(el => { el.disabled = initiallyDisabled.get(el) || selected === 0 || selected > 64; });
       if (deleteButton) deleteButton.disabled = selected === 0 ||
         selected > 64 || importedCount > 0;
       if (deleteNote) {
@@ -70,8 +76,21 @@ document.addEventListener("DOMContentLoaded", () => {
     });
     boxes.forEach(box => box.addEventListener("change", update));
     form.addEventListener("submit", () => {
-      if (!boxes.every(box => box.checked)) master.checked = false;
+      // Submit explicit displayed IDs, never re-expand against newly created rules.
+      master.checked = false;
     });
+    if (disabledSelector) {
+      const eligible = boxes.filter(el => el.dataset?.inactive === "yes" && el.dataset?.deletable === "yes");
+      disabledSelector.disabled = disabledSelector.disabled || !eligible.length;
+      disabledSelector.addEventListener("click", () => {
+        const batch = new Set(eligible.slice(0,64));
+        boxes.forEach(el => { el.checked = batch.has(el); });
+        if (disabledOnly) disabledOnly.value = "yes";
+        update();
+        if (eligible.length > 64 && deleteNote)
+          deleteNote.textContent = "First 64 of " + eligible.length + " disabled custom rules selected. Remove this batch, then select the next batch.";
+      });
+    }
     update();
   });
 });

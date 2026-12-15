@@ -81,11 +81,11 @@ The first certificate is self-signed; an initial browser warning is expected. Re
 | **Microsoft OAuth2** | Browser authorization-code + PKCE for Outlook/Hotmail; encrypted token vault |
 | **Junk preview** | Read-only IMAP inspection before live filtering |
 | **Email analyzer** | Analyze uploaded .eml samples and suggest narrow header fingerprints |
-| **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, broad risk-inclusive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
-| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans, non-overlapping reduction plans, recommended draft selection and protected staged replacement; no automatic replacement |
+| **Header Signature Analysis** | Read-only recent 60 Junk headers per approved Microsoft account, shared campaign fragments, up to 60 archived headers, noise-filtered distinctive observations, existing-rule overlap and optional legitimate .eml controls; inert drafts only |
+| **Consolidate Rules** | Compare saved definitions, exact sampled matcher coverage, cross-rule campaign bridges, complete-MIME link evidence, grouped alternatives, minimum-condition plans, non-overlapping reduction plans, recommended draft selection and protected staged/bulk replacement; no automatic replacement |
 | **Archived Emails** | Browse and filter retained matched Junk, inspect original headers and safe text previews, and distinguish full from partial MIME copies |
 | **Rule management** | One-click Edit, Duplicate, Enable and Disable for imported and custom rules, protected root-managed activation and verified status |
-| **Bulk Rules actions** | Checkboxes and Select all for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
+| **Bulk Rules actions** | Checkboxes, Select all and Select all disabled for Delete, Enable, Disable and Duplicate, including protected root-controlled removal of selected active custom rules; imported 22 signatures cannot be erased |
 | **Analyze candidate workflow** | Save drafts without leaving Analyze; hide saved suggestions; select and save or request approval for multiple new rules together |
 | **Collapsible activity and analysis** | Expandable filtering/history, manual evaluation and campaign evidence with clear disclosure indicators |
 | **Legacy-compatible cleaner** | Original 22 signatures retained as a recoverable baseline; protected overrides can edit or disable any imported rule |
@@ -167,8 +167,8 @@ The **2 GiB rolling archive** stores authenticated encrypted copies of approved-
 ## New in v0.2.17 — Archived Emails and broader cross-time analysis
 
 - **Archived Emails** provides a read-only, paginated browser for the encrypted rolling archive, with sender, account, original matched-rule and date filters, original headers, safe text previews and Full/Partial MIME status.
-- **Header Signature Analysis** compares up to 120 current Junk headers with up to 60 retained, confirmed deleted-message headers. It distinguishes current and historical matches and surfaces broad shared header qualities even when the sender domain rotates. The conservative narrow signature detector remains separate.
-- Broad observations include shared header values, transport/authentication characteristics and sender subdomain labels. High-risk findings are visible for review; where the existing matcher can reproduce an observation, an inactive raw-header draft is available. Legitimate control matches are warnings, not evidence of safe deletion. Root approval remains separate.
+- **Header Signature Analysis** compares up to 120 current Junk headers with up to 60 retained, confirmed deleted-message headers. It distinguishes current and historical matches and surfaces distinctive shared header qualities even when the sender domain rotates. The conservative narrow signature detector remains separate.
+- Useful observations include repeated campaign-specific header values and sender subdomain labels. Routine provider, recipient and transport/authentication metadata is excluded. Remaining findings can still be risky; where the existing matcher can reproduce an observation, an inactive raw-header draft is available. Legitimate control matches are warnings, not evidence of safe deletion. Root approval remains separate.
 - **Consolidate Rules** includes archived-only and cross-time evidence. It does not automatically merge or activate rules.
 - Comfortable, Compact and Ultra Compact spacing now applies consistently across menus, panels and report cards. Explicit sidebar and advanced spacing overrides remain available.
 
@@ -181,7 +181,7 @@ Includes the private v0.2.18–v0.2.20 improvements:
 - Exact sampled matcher replay across up to 20 confirmed-deleted archive messages and 20 separately retained unmatched headers, with 24 MiB and 8 MiB respective ciphertext read budgets. Complete MIME enables local HTML link-host comparison; missing body evidence is explicitly unknown.
 - Cross-rule bridges, per-rule unique and shared coverage, missed existing matches, additional matches and grouped alternatives. Minimum-condition plans distinguish exact results within bounded candidates from heuristic results.
 - Typed AND/OR conditions (2–4 existing supported matchers) can be saved as inactive drafts; the editor currently uses structured JSON. Activation retains the protected account/rule approval and read-only preview workflow. Body-dependent combinations require complete bounded MIME and second-fetch revalidation.
-- Campaign hypotheses from subject templates, sender structure, uncommon header fragments and HTML link hosts. Searchable, category-balanced broad header findings; 240 displayed-observation cap remains. Supplemental exact campaign replay supports up to 60 headers / 8 MiB; the ordinary header report retains its larger limits.
+- Campaign hypotheses from subject templates, sender structure, uncommon header fragments and HTML link hosts. Searchable, noise-filtered header findings with overlapping alternatives condensed; the 240-observation processing cap remains. Supplemental exact campaign replay supports up to 60 headers / 8 MiB; the ordinary header report retains its larger limits.
 - Optional encrypted unmatched-header retention during manual discovery, with account/header deduplication and oldest-first rolling eviction. Accounts with active body-dependent matchers are skipped. These samples are not confirmed spam. No scheduled unmatched capture or full unmatched MIME retention yet.
 - Improved parsing reuse, semantic duplicate identity, unknown coverage accounting, and balanced AND/OR alternatives. Historical rule activity covers up to 10,000 recorded confirmed deletions.
 - Selected-message Analyze improves case grouping and domain-family planning; full original-byte replay is not yet available in that workflow.
@@ -203,6 +203,13 @@ The standard 64 MiB operational backup excludes the deleted-message archive and 
 - Compact tables allocate usable widths to all columns. Matched-email and coverage disclosures expand only when opened; narrow screens retain horizontal scrolling.
 
 These are observed-sample recommendations, not guarantees of future non-overlap or legitimate-mail precision. Existing protected activation and staged retirement requirements remain unchanged.
+
+## New in v0.2.24 — Smarter header discovery and bulk rule management
+
+- Exclude routine transport, authentication, MIME and common provider infrastructure, configured mailbox addresses and observed recipient identifiers from automatic header discovery. Shared header names alone no longer qualify.
+- Condense overlapping observations, preserving distinctive campaign IDs, sender-label patterns and other useful repeated evidence. Apply common-provider exclusions to campaign and consolidation proposals.
+- Existing matcher validation, approved rules and archived source headers remain unchanged. Exclusions are heuristic, not a guarantee of legitimate-mail safety.
+- Includes v0.2.23 improvements: readable replacement lists, Replace all in group, Replace all ready rules, Select all disabled and protected inactive-only bulk removal. Active replacements must be verified before retiring old rules. Protected original signatures cannot be erased.
 
 ## Header Signature Analysis (v0.2.14)
 

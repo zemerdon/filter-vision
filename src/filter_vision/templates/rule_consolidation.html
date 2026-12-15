@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% block title %}Consolidate Rules{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="/static/rule-consolidation.css?v=2"><script src="/static/rule-select.js?v=3" defer></script>{% endblock %}
-{% macro replacement_form(candidate) %}
+{% block extra_head %}<link rel="stylesheet" href="/static/rule-consolidation.css?v=3"><script src="/static/rule-select.js?v=3" defer></script>{% endblock %}
+{% macro replacement_form(candidate, expanded=false) %}
     {% if candidate.replacement %}
-    <details><summary>Replace existing rules</summary>
+    <details{% if expanded %} open{% endif %}><summary>Replace existing rules</summary>
       <form method="post" action="/rules/consolidate/replace">
         <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="token" value="{{ candidate.token }}">
         <input type="hidden" name="reviewed" value="{{ candidate.replacement.snapshot }}">
-        <p class="small">Keep active rule #{{ candidate.replacement.id }}; disable selected fully covered rules:</p>
-        {% for id in candidate.replacement.ids %}<label><input type="checkbox" name="selected_old" value="{{ id }}"> #{{ id }}</label> {% endfor %}
-        <button class="btn small-btn" type="submit">Replace selected rules</button>
+        <p class="small muted">Keep active #{{ candidate.replacement.id }} · disable older rules</p>
+        <div class="replacement-list">{% for id in candidate.replacement.ids %}<label class="replacement-rule"><input type="checkbox" name="selected_old" value="{{ id }}"><span><a href="/rules/{{ id }}/edit">#{{ id }}</a> {{ intelligence.rule_labels.get(id,"") if intelligence.rule_labels else "" }}</span></label>{% endfor %}</div>
+        <div class="replacement-buttons"><button class="btn small-btn" type="submit">Replace selected rules</button><button class="btn small-btn" name="select_all_old" value="yes" type="submit">Replace all in group</button></div>
       </form>
     </details>
     {% endif %}
@@ -67,13 +67,20 @@
   </div>
   <p>{{ cp.retire }} older rules to disable, {{ cp.add }} rules to activate ({{ cp.saved }} already saved); {{ cp.count }}/{{ intelligence.total }} sampled messages in disjoint blocks.
     {{ "Maximum reduction within eligible generated candidates" if cp.exact else "Bounded best plan found" }}. Other active rules are kept. Review before enabling; future non-overlap is not proven.</p>
+  {% if intelligence.ready_count %}
+  <form class="replacement-toolbar" method="post" action="/rules/consolidate/replace-all">
+    <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="revision" value="{{ intelligence.ready_revision }}">
+    <button class="btn primary" type="submit">Replace all ready rules ({{ intelligence.ready_count }})</button>
+    <span class="muted small">{{ intelligence.ready_groups|length }} active replacement group(s) · older rules disabled, not deleted. Inactive replacements are excluded.</span>
+  </form>
+  {% endif %}
   <div class="table-wrap"><table class="consolidation-table recommended-plan"><thead><tr><th>Proposed rule</th><th>Matched emails</th><th>Existing rules to replace</th><th>Net reduction</th><th>Review</th></tr></thead><tbody>
   {% for item in cp["items"] %}{% set row = item.candidate %}
   <tr><td>{% if item.cost and not row.saved %}<input type="checkbox" checked aria-label="Select recommended candidate" form="consolidation-bulk" name="selected" value="{{ row.token }}"> {% endif %}
     <span class="muted small">{{ row.kind }} · {{ row.field }}</span><code>{{ row.value }}</code></td>
     <td>{{ row.count }}<details><summary>Matched emails</summary><ul>{% for i in row.indices %}<li>{{ intelligence.samples[i].sender }} · {{ intelligence.samples[i].subject }}</li>{% endfor %}</ul></details></td>
-    <td>{% for id in item.retire_ids %}<a href="/rules/{{ id }}/edit">#{{ id }}</a> {% endfor %}</td><td>{{ item.gain }}</td>
-    <td>{% if item.keep_id %}Keep active #{{ item.keep_id }}{% elif row.saved %}<a href="/rules">Saved — enable in Rules</a>{% else %}New draft{% endif %} {{ replacement_form(row) }}</td></tr>
+    <td>{% if row.replacement %}{{ replacement_form(row,true) }}{% else %}<div class="replacement-list">{% for id in item.retire_ids %}<div class="replacement-rule"><a href="/rules/{{ id }}/edit">#{{ id }}</a> <span>{{ intelligence.rule_labels.get(id,"") if intelligence.rule_labels else "" }}</span></div>{% endfor %}</div>{% endif %}</td><td>{{ item.gain }}</td>
+    <td>{% if item.keep_id %}Keep active #{{ item.keep_id }}{% elif row.saved %}<a href="/rules">Saved — enable in Rules</a>{% else %}New draft{% endif %}</td></tr>
   {% endfor %}</tbody></table></div>
   {% else %}<p class="muted">No verified positive-reduction, non-overlapping plan in this sample. Existing rules remain unchanged; alternatives are available below.</p>{% endif %}
   {% if intelligence.bulk_count %}
@@ -160,11 +167,11 @@
         (24 MiB processing limit), not all {{ historical.stats.count }} stored entries.</p>
     {% endif %}
     {% if historical.report and historical.report.total %}
-      <h3>Broad qualities shared by archived spam</h3>
-      <p class="muted small">Includes generic and risky transport, authentication,
-        sender-label and header-presence similarities — not just narrow
-        campaign fingerprints. These are observed historical patterns, not
-        proposed deletion approval.</p>
+      <h3>Useful qualities shared by archived spam</h3>
+      <p class="muted small">Ordinary infrastructure, authentication and recipient identifiers are excluded.
+        {{ historical.report.observations.suppressed }} routine observations excluded;
+        {{ historical.report.observations.grouped_away }} overlapping alternatives condensed.
+        These are observed historical patterns, not proposed deletion approval.</p>
       {% if historical.report.observations["items"] %}
         <div class="table-wrap"><table class="consolidation-table">
           <thead><tr><th>Observed quality</th><th>Archived matches</th><th>Risk</th></tr></thead>
@@ -174,8 +181,8 @@
               <td>{{ item.count }}/{{ historical.report.total }}</td>
               <td><span class="muted small">{{ item.risk }}</span></td></tr>
           {% endfor %}</tbody></table></div>
-        {% if historical.report.observations.total > 24 %}
-          <p class="muted small">Showing 24 of {{ historical.report.observations.total }}
+        {% if historical.report.observations["items"]|length > 24 %}
+          <p class="muted small">Showing 24 of {{ historical.report.observations["items"]|length }}
             historical observations. Use Header Signature Analysis to
             compare more qualities with current Junk.</p>
         {% endif %}
@@ -260,16 +267,17 @@
     <p class="muted small">{{ evidence.total }} headers compared:
       {{ evidence.live_sample_count }} current Junk +
       {{ evidence.archived_sample_count }} archived confirmed deletions;
-      {{ evidence.observations.total }} broad observations and
+      {{ evidence.observations["items"]|length }} useful displayed observations and
       {{ evidence.groups|length }} narrow campaign hypotheses.
       {% if not evidence.policy_verified %}The current root-approved policy
         could not be independently verified, so overlaps are unknown.{% endif %}
     </p>
     {% if evidence.observations["items"] %}
-      <h3>Broad qualities shared across current and archived spam</h3>
-      <p class="muted small">Showed even when a rule would be risky or the
-        sender domain rotated. The full {{ evidence.observations.total }}
-        observed qualities, matched-message evidence and inactive-draft
+      <h3>Useful qualities shared across current and archived spam</h3>
+      <p class="muted small">Routine infrastructure and recipient identifiers are excluded;
+        {{ evidence.observations.suppressed }} observations filtered and
+        {{ evidence.observations.grouped_away }} overlapping alternatives condensed.
+        The retained qualities, matched-message evidence and inactive-draft
         options are available on <a href="/analyze/headers#all-common-header-qualities">Header Signature Analysis</a>.</p>
       <div class="table-wrap"><table class="consolidation-table">
         <thead><tr><th>Observed similarity</th><th>Current Junk</th><th>Older archived spam</th></tr></thead>

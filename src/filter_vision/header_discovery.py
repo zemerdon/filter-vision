@@ -239,6 +239,8 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
            or len(s["header"]) > MAX_HEADER_BYTES
            for s in samples):
         raise DiscoveryError("Invalid header evidence")
+    from .legacy_fingerprints import mailbox_identities, recipient_identities, noise_value
+    recipients = recipient_identities(samples, mailbox_identities(store))
     # At most one signal per token per sample; preserve which named header
     # actually contained it. This avoids self-matches from duplicated fields.
     support: dict[tuple[str, str], set[int]] = defaultdict(set)
@@ -254,7 +256,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
             if not _field_is_eligible(field):
                 continue
             for token in _tokens(match.group(2)):
-                if 12 <= len(token) <= 150 and _meaningful(token):
+                if 12 <= len(token) <= 150 and _meaningful(token) and not noise_value(token,recipients):
                     found.add((field, token))
         for field, token in sorted(found, key=lambda t: (-len(t[1]), t))[
                 :MAX_SIGNALS_PER_SAMPLE]:
@@ -404,9 +406,8 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
                      if raw else "Specific named-header substring; review"),
         })
     from .header_observations import analyze_observations
-    # No exclusion based on false-positive risk: the owner can inspect ALL
-    # bounded broad header similarities, separately from narrow rule drafts.
-    observations = analyze_observations(samples, known)
+    # Suppress ordinary infrastructure and recipient identity in discovery.
+    observations = analyze_observations(samples, known, recipients=recipients)
     # Reuse exact campaign replay for a bounded subset of header scans.
     # Keep the full legacy report and its 180-sample capacity independent.
     campaign = None
@@ -417,7 +418,7 @@ def analyze_samples(samples: list[dict], store, stats: list[dict]) -> dict:
                               for r in con.execute("SELECT kind,field,pattern FROM rules")}
         extra = [(g["kind"],g["field"],g["value"],g["matched_indices"]) for g in groups]
         campaign = campaign_report(samples, active if verified else None, campaign_known,
-                                   extra=extra, extract_fragments=False)
+                                   extra=extra, extract_fragments=False, recipients=recipients)
     live_count = sum(s.get("source") != "archived" for s in samples)
     archived_count = len(samples) - live_count
     # After the aggregation the caller must discard samples and headers:

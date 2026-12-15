@@ -308,11 +308,11 @@ def _apply_batch_request(data_dir: Path, data: dict) -> str:
 
 def request_rules_bulk(data_dir: Path, entries: list[dict],
                        accounts: list[int], action: str, batch_id: str, *,
-                       replacement=None) -> bool:
+                       replacement=None, replacements=None) -> bool:
     """Queue a protected enable/disable/delete or staged replacement."""
     from .bulk_rule_management import MAX_RULES_BULK
     from .rule_activation import HEX
-    if (action not in ("rules-enable", "rules-disable", "rules-delete", "rules-replace")
+    if (action not in ("rules-enable", "rules-disable", "rules-delete", "rules-delete-disabled", "rules-replace", "rules-replace-all")
             or type(batch_id) is not str or not re.fullmatch(r"[a-f0-9]{24}", batch_id)
             or type(entries) is not list or not 1 <= len(entries) <= MAX_RULES_BULK
             or type(accounts) is not list or not accounts or len(accounts)>2
@@ -332,7 +332,10 @@ def request_rules_bulk(data_dir: Path, entries: list[dict],
     if action=="rules-replace":
         data.update(schema=6,replacement=replacement)
         _validate_replacement(data)
-    elif replacement is not None:
+    elif action=="rules-replace-all":
+        data.update(schema=7,replacements=replacements)
+        _validate_replacement_groups(data)
+    if (replacement is not None and action!="rules-replace") or (replacements is not None and action!="rules-replace-all"):
         raise ControlError("Unexpected replacement source")
     payload = json.dumps(data,separators=(",",":")).encode()
     if len(payload)>MAX_BATCH_CONTROL_BYTES:
@@ -364,6 +367,29 @@ def _validate_replacement(data):
         raise ControlError("Invalid protected replacement")
 
 
+def _validate_replacement_groups(data):
+    from .rule_activation import HEX
+    groups=data.get("replacements")
+    old={e["id"] for e in data["entries"]}
+    if type(groups) is not list or not 1<=len(groups)<=64:
+        raise ControlError("Invalid replacement groups")
+    seen=set()
+    keep=set()
+    for g in groups:
+        if (type(g) is not dict or set(g)!={"id","snapshot","ids"}
+                or type(g["id"]) is not int or not 1<=g["id"]<2**63
+                or g["id"] in old or g["id"] in keep
+                or type(g["snapshot"]) is not str or not HEX.fullmatch(g["snapshot"])
+                or type(g["ids"]) is not list or not 1<=len(g["ids"])<=64
+                or any(type(i) is not int or i not in old for i in g["ids"])
+                or len(set(g["ids"]))!=len(g["ids"]) or seen.intersection(g["ids"])):
+            raise ControlError("Invalid replacement group")
+        keep.add(g["id"])
+        seen.update(g["ids"])
+    if seen!=old:
+        raise ControlError("Incomplete replacement group coverage")
+
+
 def _apply_rules_bulk_request(data_dir: Path, data: dict) -> str:
     from .bulk_rule_management import (
         apply_root_bulk_rule_state, delete_root_approved_rules, RuleManagementError)
@@ -380,11 +406,12 @@ def _apply_rules_bulk_request(data_dir: Path, data: dict) -> str:
     try:
         store=Store(data_dir)
         store.audit("root_rules_bulk_attempted", f"count={len(data['entries'])} action={data['action']}")
-        from .consolidation_actions import retire
-        result = (retire(store,data["replacement"]["id"],data["entries"],data["accounts"],data["replacement"]["snapshot"])
+        from .consolidation_actions import retire, retire_all
+        result = (retire_all(store,data["replacements"],data["entries"],data["accounts"])
+            if data["action"]=="rules-replace-all" else retire(store,data["replacement"]["id"],data["entries"],data["accounts"],data["replacement"]["snapshot"])
             if data["action"]=="rules-replace" else delete_root_approved_rules(
-            store, data["entries"], data["accounts"])
-            if data["action"] == "rules-delete"
+            store, data["entries"], data["accounts"], inactive_only=data["action"]=="rules-delete-disabled")
+            if data["action"] in ("rules-delete","rules-delete-disabled")
             else apply_root_bulk_rule_state(
                 store, data["entries"], data["accounts"],
                 data["action"] == "rules-enable"))
@@ -582,7 +609,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
         data = json.loads(payload)
         if not isinstance(data, dict) or type(data.get("schema")) is not int:
             raise ControlError("Invalid control request")
-        if data["schema"] not in (4, 5, 6) and len(payload) > 1536:
+        if data["schema"] not in (4, 5, 6, 7) and len(payload) > 1536:
             raise ControlError("Oversized legacy control request")
         if data["schema"] == 1:
             if (set(data) != {"schema", "action", "minutes"}
@@ -657,15 +684,18 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
                     raise ControlError("Invalid batch source")
                 ids.add(item["id"])
             action, interval = BATCH_ACTION, None
-        elif data["schema"] in (5,6):
+        elif data["schema"] in (5,6,7):
             from .rule_activation import HEX
             items=data.get("entries")
             accounts=data.get("accounts")
             expected={"schema","action","batch_id","accounts","entries"}
-            actions=("rules-enable","rules-disable","rules-delete")
+            actions=("rules-enable","rules-disable","rules-delete","rules-delete-disabled")
             if data["schema"]==6:
                 expected.add("replacement")
                 actions=("rules-replace",)
+            elif data["schema"]==7:
+                expected.add("replacements")
+                actions=("rules-replace-all",)
             if (set(data)!=expected
                     or data["action"] not in actions
                     or type(data["batch_id"]) is not str
@@ -684,6 +714,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
                     raise ControlError("Invalid Rules bulk source")
                 ids.add(item["id"])
             if data["schema"]==6: _validate_replacement(data)
+            if data["schema"]==7: _validate_replacement_groups(data)
             action,interval=data["action"],None
         else:
             raise ControlError("Unsupported control request schema")
@@ -696,7 +727,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
     def update(state: str, detail: str):
         if data["schema"] in (2, 3):
             _write_status(state, action, detail, status_dir, rule_id=data["rule_id"])
-        elif data["schema"] in (4,5,6):
+        elif data["schema"] in (4,5,6,7):
             _write_status(state, action, detail, status_dir,
                           batch_id=data["batch_id"])
         else:
@@ -708,7 +739,7 @@ def consume_request(data_dir: Path, *, uid: int, status_dir: Path = STATUS_PATH.
             data["source_sha256"]) if data["schema"] == 2 else
             _apply_managed_request(data_dir, data) if data["schema"] == 3 else
             _apply_batch_request(data_dir, data) if data["schema"] == 4 else
-            _apply_rules_bulk_request(data_dir, data) if data["schema"] in (5,6) else
+            _apply_rules_bulk_request(data_dir, data) if data["schema"] in (5,6,7) else
             _execute(action, interval))
         update("success", detail)
     except ControlError as error:

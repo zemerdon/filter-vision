@@ -136,6 +136,8 @@ def test_replacement_view_and_selected_old_routes(protected,monkeypatch):
         csrf=re.search(r'name="csrf" value="([0-9a-f]{64})"',page.text).group(1)
         assert "Recommended non-overlapping consolidation" in page.text
         assert "Replace selected rules" in page.text
+        assert "Replace all ready rules (1)" in page.text
+        assert "Replace all in group" in page.text
         r=current_report(store)
         actions.replacement_options(store,r)
         row=next(x for x in r["rows"] if x["kind"]=="subject_exact")
@@ -150,6 +152,40 @@ def test_replacement_view_and_selected_old_routes(protected,monkeypatch):
         assert queued["action"]=="rules-replace" and queued["replacement"]["id"]==24
         assert [x["id"] for x in queued["entries"]]==[25]
         assert rule_activation.read_approvals(ap)==approvals
+        (store.directory/control.REQUEST).unlink()
+        groups,revision=actions.ready_plan(store,r)
+        assert groups and groups[0]["ids"]==[25]
+        assert "Replace all ready rules (1)" in page.text
+        endpoint="/rules/consolidate/replace-all"
+        assert client.post(endpoint,data={"csrf":"wrong","revision":revision}).status_code==403
+        assert client.post(endpoint,data={"csrf":csrf,"revision":"stale"}).status_code==409
+        response=client.post(endpoint,data={"csrf":csrf,"revision":revision},follow_redirects=False)
+        assert response.status_code==303,response.text
+        queued=json.loads((store.directory/control.REQUEST).read_text())
+        assert queued["schema"]==7 and queued["action"]=="rules-replace-all"
+        assert queued["replacements"][0]["id"]==24
+        assert [x["id"] for x in queued["entries"]]==[25]
+        assert rule_activation.read_approvals(ap)==approvals
+
+        # Use the isolated test queue, never a live control request.
+        (store.directory/control.REQUEST).unlink()
+        groups,revision=actions.ready_plan(store,r)
+        assert len(groups)==1 and groups[0]["ids"]==[25]
+        endpoint="/rules/consolidate/replace-all"
+        assert client.post(endpoint,data={"csrf":"bad","revision":revision}).status_code==403
+        assert client.post(endpoint,data={"csrf":csrf,"revision":"stale"}).status_code==409
+        response=client.post(endpoint,data={"csrf":csrf,"revision":revision},follow_redirects=False)
+        assert response.status_code==303,response.text
+        queued=json.loads((store.directory/control.REQUEST).read_text())
+        assert queued["schema"]==7 and queued["action"]=="rules-replace-all"
+        assert queued["replacements"][0]["id"]==24
+        assert [x["id"] for x in queued["entries"]]==[25]
+        (store.directory/control.REQUEST).unlink()
+        response=client.post("/rules/consolidate/replace",data={"csrf":csrf,"token":row["token"],
+            "reviewed":row["replacement"]["snapshot"],"select_all_old":"yes"},follow_redirects=False)
+        assert response.status_code==303
+        assert [x["id"] for x in json.loads((store.directory/control.REQUEST).read_text())["entries"]]==[25]
+
 
 
 def test_effective_override_change_rejects_review(protected):
@@ -180,3 +216,50 @@ def test_combined_candidate_can_replace_existing_rule(protected):
     actions.replacement_options(store,updated)
     candidate=next(r for r in actions.choices(updated) if r["token"]==combo["token"])
     assert candidate["replacement"]["id"]==24 and candidate["replacement"]["ids"]==[25]
+
+def test_multi_group_root_queue_checks_all_before_any_retirement(protected,monkeypatch,tmp_path):
+    store,policy,ap,mp,approvals=protected
+    groups=[];entries=[]
+    for keep,old in [(24,[25]),(2,[1])]:
+        digest,batch=actions.snapshot(store,keep,old,[1,2])
+        groups.append(dict(id=keep,ids=old,snapshot=digest))
+        entries.extend(batch)
+    monkeypatch.setattr(control,"service_status",lambda:{"service":{"ActiveState":"inactive"},"scan_running":False})
+    # Stale second block must not retire any rule in the first block.
+    stale=[dict(g) for g in groups];stale[1]["snapshot"]="a"*64
+    before=ap.read_bytes(),mp.read_bytes()
+    assert control.request_rules_bulk(store.directory,entries,[1,2],"rules-replace-all","b"*24,replacements=stale)
+    with pytest.raises(control.ControlError):
+        control.consume_request(store.directory,uid=os.getuid(),status_dir=tmp_path/"status")
+    assert (ap.read_bytes(),mp.read_bytes())==before
+    assert control.request_rules_bulk(store.directory,entries,[1,2],"rules-replace-all","c"*24,replacements=groups)
+    control.consume_request(store.directory,uid=os.getuid(),status_dir=tmp_path/"status")
+    assert json.loads((tmp_path/"status/status.json").read_text())["state"]=="success"
+    for aid in (1,2):
+        ids={r["id"] for r in live._active_rules(store,aid,policy)[1]}
+        assert {2,24}<=ids and not {1,25}&ids
+    with store.db() as c:
+        assert c.execute("SELECT count(*) FROM rule_scopes").fetchone()[0]==44
+        assert c.execute("SELECT count(*) FROM rules").fetchone()[0]==24
+
+
+def test_multi_group_reject_cross_retirement_or_duplicate_ids(protected):
+    store,policy,ap,mp,approvals=protected
+    digest,entries=actions.snapshot(store,24,[25],[1,2])
+    group=dict(id=24,ids=[25],snapshot=digest)
+    for invalid in [[group,group],[dict(group,id=25)],[dict(group,ids=[1])],[]]:
+        with pytest.raises(control.ControlError):
+            control.request_rules_bulk(store.directory,entries,[1,2],"rules-replace-all","d"*24,replacements=invalid)
+    assert not (store.directory/control.REQUEST).exists()
+
+
+def test_disabled_only_root_delete_rejects_reactivated_rule(protected):
+    from filter_vision.bulk_rule_management import delete_root_approved_rules
+    store,policy,ap,mp,approvals=protected
+    entry={k:approvals[1][k] for k in ("id","sha256")}
+    before=ap.read_bytes(),mp.read_bytes()
+    with pytest.raises(RuleManagementError):
+        delete_root_approved_rules(store,[entry],[1,2],inactive_only=True)
+    assert (ap.read_bytes(),mp.read_bytes())==before
+    with store.db() as c:
+        assert c.execute("SELECT count(*) FROM rules WHERE id=25").fetchone()[0]==1
