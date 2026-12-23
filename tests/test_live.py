@@ -67,7 +67,7 @@ class LiveIMAP:
                 size = len(self._archived_mime())
                 return "OK", [(f"1 (RFC822.SIZE {size})".encode(), b"")]
             if args[1].startswith("(BODY.PEEK[]<0.") and args[1].endswith(">)"):
-                assert args[1] == f"(BODY.PEEK[]<0.{len(self._archived_mime())+1}>)"
+                assert args[1] == "(BODY.PEEK[]<0.2097153>)"
                 return "OK", [(b"complete", self._archived_mime())]
             assert args[1] == "(BODY.PEEK[HEADER])"
             if args[0] == b"3":

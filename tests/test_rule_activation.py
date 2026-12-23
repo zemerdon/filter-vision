@@ -223,7 +223,7 @@ class BodyIMAP:
             if args[1]=="(RFC822.SIZE)":
                 size=3*1024*1024 if self.oversize else len(blob)
                 return "OK",[(b"12 (RFC822.SIZE "+str(size).encode()+b")",b"")]
-            assert args[1]==f"(BODY.PEEK[]<0.{len(blob)+1}>)"
+            assert args[1]=="(BODY.PEEK[]<0.2097153>)"
             self.fetch_count+=1
             if self.body_changed and self.fetch_count>=2:
                 return "OK",[(b"BODY",blob.replace(b"promo.example.com",b"fraudcasino4u.com"))]
@@ -272,6 +272,55 @@ def test_outlook_size_estimate_larger_than_complete_mime_is_accepted():
     assert report["deleted"]==1
     assert imap.fetch_count==3
     assert [kind for kind,_ in imap.calls if kind=="EXPUNGE"]==["EXPUNGE"]
+
+
+def test_outlook_underreported_size_does_not_halt_scan():
+    rule={"id":24,"kind":"click_destination",
+          "field":"HTML click destination","pattern":"promo.example.com"}
+
+    class Underreported(BodyIMAP):
+        def uid(self,cmd,*args):
+            if cmd=="FETCH" and args[1]=="(RFC822.SIZE)":
+                return "OK",[b"11 (RFC822.SIZE 16)"]
+            return super().uid(cmd,*args)
+
+    imap=Underreported()
+    report=_scan_live(imap,1,[rule])
+    assert report["examined"]==2 and report["deleted"]==1
+    assert imap.fetch_count==3
+    assert [(cmd,args[0]) for cmd,args in imap.calls
+            if cmd in ("STORE","EXPUNGE")]==[("STORE",b"11"),("EXPUNGE",b"11")]
+
+
+def test_underreported_oversized_mime_is_skipped_not_matched():
+    class UnderreportedOversize(BodyIMAP):
+        def uid(self,cmd,*args):
+            if cmd=="FETCH" and args[1]=="(RFC822.SIZE)":
+                return "OK",[b"11 (RFC822.SIZE 16)"]
+            if cmd=="FETCH" and args[1]=="(BODY.PEEK[]<0.2097153>)":
+                return "OK",[(b"BODY",b"x"*(2*1024*1024+1))]
+            return super().uid(cmd,*args)
+
+    imap=UnderreportedOversize()
+    rule={"id":24,"kind":"click_destination",
+          "field":"HTML click destination","pattern":"promo.example.com"}
+    report=_scan_live(imap,1,[rule])
+    assert report["examined"]==2 and report["deleted"]==0
+    assert not any(cmd in ("STORE","EXPUNGE") for cmd,_ in imap.calls)
+
+
+@pytest.mark.parametrize("fragments", [[], [(b"BODY",b"")],
+                                          [(b"BODY",b"x"),(b"BODY",b"y")],
+                                          [(b"BODY",b"x"*(2*1024*1024+2))]])
+def test_malformed_bounded_mime_still_fails_closed(fragments):
+    class Malformed:
+        def uid(self,cmd,*args):
+            if args[1]=="(RFC822.SIZE)":
+                return "OK",[b"11 (RFC822.SIZE 16)"]
+            assert args[1]=="(BODY.PEEK[]<0.2097153>)"
+            return "OK",fragments
+    with pytest.raises(MatchError):
+        bounded_full_message(Malformed(),b"11")
 
 
 def test_changed_body_prevents_any_delete():

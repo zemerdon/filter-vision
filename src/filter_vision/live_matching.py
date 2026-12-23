@@ -108,7 +108,12 @@ def bounded_full_message(conn, uid: bytes) -> bytes | None:
         raise MatchError("Empty candidate message")
     if size > MAX_FILE_BYTES:
         return None
-    kind, response = conn.uid("FETCH", uid, f"(BODY.PEEK[]<0.{size + 1}>)")
+    # Outlook can report an RFC822.SIZE smaller OR larger than the
+    # actual octet count returned by BODY.PEEK. Treat size as an early
+    # oversize filter, not as a completeness boundary. Ask for one byte
+    # beyond the hard ceiling; a short reply then proves EOF.
+    requested = MAX_FILE_BYTES + 1
+    kind, response = conn.uid("FETCH", uid, f"(BODY.PEEK[]<0.{requested}>)")
     if kind != "OK":
         raise MatchError("Bounded candidate email fetch failed")
     # Full MIME payloads may be as large as 2 MiB; the *header-only*
@@ -118,16 +123,15 @@ def bounded_full_message(conn, uid: bytes) -> bytes | None:
     fragments = [entry[1] for entry in response
                  if isinstance(entry, tuple) and len(entry) >= 2
                  and isinstance(entry[1], bytes)]
-    if len(fragments) != 1 or len(fragments[0]) > MAX_FILE_BYTES:
+    if len(fragments) != 1 or len(fragments[0]) > requested:
         raise MatchError("Ambiguous or oversized complete MIME response")
     payload = fragments[0]
-    # RFC822.SIZE is not always an exact count of the bytes Outlook returns
-    # for BODY.PEEK[] (we observed this on an actual connected Junk message).
-    # IMAP partial-fetch semantics say that a response shorter than the
-    # requested size has reached EOF; request one byte PAST the declared
-    # length, then independently re-fetch/hash the same payload before any
-    # UID STORE/EXPUNGE. Never accept a full-width capped response, which
-    # could instead be a truncated MIME part.
-    if not payload or len(payload) > MAX_FILE_BYTES or len(payload) >= size + 1:
+    if not payload:
         raise MatchError("Unverifiable bounded MIME response")
+    if len(payload) == requested:
+        # Full-width reply is oversized or truncated, never a complete
+        # bounded MIME match. Skip body-dependent rules for this message.
+        return None
+    # The live worker still independently re-fetches and hashes the
+    # complete payload before permitting any UID STORE/EXPUNGE.
     return payload

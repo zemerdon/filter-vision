@@ -211,6 +211,12 @@ These are observed-sample recommendations, not guarantees of future non-overlap 
 - Existing matcher validation, approved rules and archived source headers remain unchanged. Exclusions are heuristic, not a guarantee of legitimate-mail safety.
 - Includes v0.2.23 improvements: readable replacement lists, Replace all in group, Replace all ready rules, Select all disabled and protected inactive-only bulk removal. Active replacements must be verified before retiring old rules. Protected original signatures cannot be erased.
 
+## New in v0.2.25 — Reliable Outlook MIME retrieval
+
+- Correct a scheduled Junk scan failure when Outlook reports an RFC822.SIZE smaller than the actual message.
+- Use a fixed 2 MiB plus one-byte bounded read to establish complete MIME independently of the advertised size; oversized or incomplete messages cannot match body-dependent rules.
+- Preserve exact complete-body re-fetch and hash verification before any approved deletion, protected policy and rule scopes, and the existing 2 MiB safety limit. No automatic rule activation or retirement.
+
 ## Header Signature Analysis (v0.2.14)
 
 Open **Analyze Email → Header Signature Analysis** to compare up to **60 recent Junk message headers per approved connected Microsoft account** (120 total) without fetching bodies or marking messages read. The screen groups repeating named-header and legacy-compatible raw-header fragments, shows which sampled messages matched, counts by account, and reports overlaps with root-verified currently active rules. It is a sampled Junk review, **not** a measure of legitimate-mail false-positive precision.
